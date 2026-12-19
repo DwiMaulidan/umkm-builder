@@ -789,3 +789,13 @@
     flex-direction: column;
   }
 }
+
+.customer-profile-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.customer-delete-button {
+  color: #c0392b;
+}
