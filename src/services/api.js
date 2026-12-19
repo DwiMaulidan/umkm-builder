@@ -1,8 +1,20 @@
+import { supabase } from "../lib/supabase";
+
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 export const apiRequest = async (endpoint, options = {}) => {
-  const token = localStorage.getItem("umkm_token");
+  // Ambil access token dari session Supabase
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession();
+
+  if (error) {
+    throw new Error("Gagal mengambil session Supabase.");
+  }
+
+  const token = session?.access_token;
 
   const headers = {
     "Content-Type": "application/json",
@@ -29,7 +41,9 @@ export const apiRequest = async (endpoint, options = {}) => {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(data.message || "Terjadi kesalahan pada server.");
+    throw new Error(
+      data.message || "Terjadi kesalahan pada server."
+    );
   }
 
   return data;

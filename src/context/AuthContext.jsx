@@ -4,30 +4,16 @@ import {
   useState,
   useEffect,
 } from "react";
+
+import { supabase } from "../lib/supabase";
 import { apiRequest } from "../services/api";
 
 const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
-  const [token, setToken] = useState(() =>
-    localStorage.getItem("umkm_token")
-  );
-
-  const [user, setUser] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("umkm_user")) || null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [business, setBusiness] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("umkm_business")) || null;
-    } catch {
-      return null;
-    }
-  });
+  const [token, setToken] = useState(null);
+  const [user, setUser] = useState(null);
+  const [business, setBusiness] = useState(null);
 
   const [loading, setLoading] = useState(false);
   const [authInitializing, setAuthInitializing] = useState(true);
@@ -42,81 +28,172 @@ export const AuthProvider = ({ children }) => {
     setBusiness(null);
   };
 
-  const saveSession = (data) => {
-    localStorage.setItem("umkm_token", data.token);
-    localStorage.setItem("umkm_user", JSON.stringify(data.user));
-    localStorage.setItem("umkm_business", JSON.stringify(data.business));
+  const loadProfile = async () => {
+    const data = await apiRequest("/auth/me");
 
-    setToken(data.token);
-    setUser(data.user);
-    setBusiness(data.business);
+    const profile = data.user;
+
+    const userData = {
+      id: profile.userId,
+      userId: profile.userId,
+      name: profile.name,
+      email: profile.email,
+      role: profile.role,
+    };
+
+    const businessData = {
+      id: profile.businessId,
+      name: profile.businessName,
+    };
+
+    setUser(userData);
+    setBusiness(businessData);
+
+    return {
+      user: userData,
+      business: businessData,
+    };
   };
 
+  // Memulihkan session Supabase ketika aplikasi dibuka
   useEffect(() => {
-    const verifySession = async () => {
-      const savedToken = localStorage.getItem("umkm_token");
+    let mounted = true;
 
-      if (!savedToken) {
-        setAuthInitializing(false);
-        return;
-      }
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
 
-      try {
-        const data = await apiRequest("/auth/me");
+      setToken(session?.access_token || null);
 
-        setToken(savedToken);
-        setUser(data.user);
-
-        // Business tetap menggunakan data sesi yang tersimpan.
-        const savedBusiness = localStorage.getItem("umkm_business");
-
-        if (savedBusiness) {
-          setBusiness(JSON.parse(savedBusiness));
-        }
-      } catch (error) {
-        console.error("Session verification failed:", error.message);
+      if (event === "SIGNED_OUT") {
         clearSession();
+      }
+    });
+
+    const initializeAuth = async () => {
+      try {
+        const {
+          data: { session },
+          error,
+        } = await supabase.auth.getSession();
+
+        if (error) throw error;
+
+        if (!mounted) return;
+
+        if (!session) {
+          clearSession();
+          return;
+        }
+
+        setToken(session.access_token);
+
+        await loadProfile();
+      } catch (error) {
+        console.error(
+          "Session initialization failed:",
+          error.message
+        );
+
+        if (mounted) {
+          clearSession();
+          await supabase.auth.signOut();
+        }
       } finally {
-        setAuthInitializing(false);
+        if (mounted) {
+          setAuthInitializing(false);
+        }
       }
     };
 
-    verifySession();
+    initializeAuth();
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
+  // LOGIN
   const login = async (credentials) => {
     setLoading(true);
 
     try {
-      const data = await apiRequest("/auth/login", {
-        method: "POST",
-        body: JSON.stringify(credentials),
-      });
+      const { data, error } =
+        await supabase.auth.signInWithPassword({
+          email: credentials.email,
+          password: credentials.password,
+        });
 
-      saveSession(data);
-      return data;
+      if (error) throw error;
+
+      if (!data.session) {
+        throw new Error(
+          "Login belum berhasil. Silakan konfirmasi email terlebih dahulu."
+        );
+      }
+
+      setToken(data.session.access_token);
+
+      const profile = await loadProfile();
+
+      return {
+        token: data.session.access_token,
+        ...profile,
+      };
     } finally {
       setLoading(false);
     }
   };
 
+  // REGISTER
   const register = async (formData) => {
     setLoading(true);
 
     try {
-      const data = await apiRequest("/auth/register", {
-        method: "POST",
-        body: JSON.stringify(formData),
+      const { data, error } = await supabase.auth.signUp({
+        email: formData.email.trim().toLowerCase(),
+        password: formData.password,
+        options: {
+          data: {
+            name: formData.name,
+            business_name: formData.business_name,
+          },
+        },
       });
 
-      saveSession(data);
-      return data;
+      if (error) throw error;
+
+      // Email confirmation aktif
+      if (!data.session) {
+        return {
+          needsEmailConfirmation: true,
+          message:
+            "Registrasi berhasil. Silakan periksa email untuk melakukan konfirmasi akun.",
+        };
+      }
+
+      setToken(data.session.access_token);
+
+      const profile = await loadProfile();
+
+      return {
+        token: data.session.access_token,
+        ...profile,
+        needsEmailConfirmation: false,
+      };
     } finally {
       setLoading(false);
     }
   };
 
-  const logout = () => {
+  // LOGOUT
+  const logout = async () => {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) throw error;
+
     clearSession();
   };
 
