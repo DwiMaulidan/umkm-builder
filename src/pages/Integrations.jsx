@@ -20,11 +20,35 @@ import {
   CheckCircle2,
 } from "lucide-react";
 
+import { apiRequest } from "../services/api";
 import "./Integrations.css";
 
 // ===============================
-// DATA LAYANAN (data lokal / dummy)
+// MAPPING PROVIDER API & DATA AWAL
 // ===============================
+
+const SERVICE_TO_PROVIDER = {
+  wa: "whatsapp",
+  qris: "qris",
+  printer: "printer",
+  pg: "payment_gateway",
+  courier: "courier",
+  multi: "multi_outlet",
+};
+
+const PROVIDER_TO_SERVICE = Object.fromEntries(
+  Object.entries(SERVICE_TO_PROVIDER).map(([uiId, apiProvider]) => [
+    apiProvider,
+    uiId,
+  ])
+);
+
+const sanitizeConfig = (allowedKeys, rawConfig = {}) => {
+  if (!rawConfig || typeof rawConfig !== "object") return {};
+  return Object.fromEntries(
+    allowedKeys.map((key) => [key, rawConfig[key] ?? ""])
+  );
+};
 
 const initialServices = [
   {
@@ -245,7 +269,6 @@ function ServiceDetails({ service, values }) {
     );
   }
 
-  // courier & multi setelah terhubung
   return (
     <div className="integration-detail">
       {service.fields.map((f) => (
@@ -258,7 +281,7 @@ function ServiceDetails({ service, values }) {
   );
 }
 
-function ServiceModal({ service, values, onClose, onSave, onDisconnect }) {
+function ServiceModal({ service, values, saving, onClose, onSave, onDisconnect }) {
   const [draft, setDraft] = useState(values[service.id]);
   const isNew = !service.connected;
   const canSave = !isNew || service.fields.every((f) => draft[f.key]?.trim());
@@ -288,6 +311,7 @@ function ServiceModal({ service, values, onClose, onSave, onDisconnect }) {
               <input
                 value={draft[f.key] ?? ""}
                 placeholder={f.placeholder}
+                disabled={saving}
                 onChange={(e) =>
                   setDraft({ ...draft, [f.key]: e.target.value })
                 }
@@ -295,8 +319,7 @@ function ServiceModal({ service, values, onClose, onSave, onDisconnect }) {
             </label>
           ))}
           <p className="integration-modal-hint">
-            Perubahan hanya tersimpan selama sesi ini (data lokal), belum
-            terhubung ke server.
+            Perubahan disimpan ke database bisnis aktif (memerlukan akses owner atau admin).
           </p>
         </div>
 
@@ -305,21 +328,27 @@ function ServiceModal({ service, values, onClose, onSave, onDisconnect }) {
             <button
               type="button"
               className="integration-btn-danger"
+              disabled={saving}
               onClick={() => onDisconnect(service.id)}
             >
               Putuskan Layanan
             </button>
           )}
-          <button type="button" className="integration-btn-ghost" onClick={onClose}>
+          <button
+            type="button"
+            className="integration-btn-ghost"
+            disabled={saving}
+            onClick={onClose}
+          >
             Batal
           </button>
           <button
             type="button"
             className="integration-btn-solid"
-            disabled={!canSave}
+            disabled={!canSave || saving}
             onClick={() => onSave(service.id, draft)}
           >
-            {isNew ? "Hubungkan" : "Simpan"}
+            {saving ? "Menyimpan..." : isNew ? "Hubungkan" : "Simpan"}
           </button>
         </div>
       </div>
@@ -339,6 +368,7 @@ export default function Integrations() {
   );
   const [events, setEvents] = useState(initialEvents);
   const [modalId, setModalId] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [checking, setChecking] = useState(false);
   const [updatedLabel, setUpdatedLabel] = useState("2 menit yang lalu");
   const [toast, setToast] = useState("");
@@ -357,18 +387,81 @@ export default function Integrations() {
   const addEvent = (event) =>
     setEvents((prev) => [{ time: nowTime(), ...event }, ...prev].slice(0, 8));
 
+  const applyServerRows = (rows = []) => {
+    if (!Array.isArray(rows) || rows.length === 0) return;
+
+    const byId = Object.fromEntries(
+      rows
+        .map((row) => [PROVIDER_TO_SERVICE[row.provider], row])
+        .filter(([uiId]) => Boolean(uiId))
+    );
+
+    setServices((prev) =>
+      prev.map((svc) => {
+        const row = byId[svc.id];
+        if (!row) return svc;
+        return {
+          ...svc,
+          connected: row.status === "active",
+          badge:
+            svc.id === "printer" && row.status === "active"
+              ? svc.badge
+              : undefined,
+        };
+      })
+    );
+
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const svc of initialServices) {
+        const row = byId[svc.id];
+        if (!row?.config) continue;
+        const keys = svc.fields.map((f) => f.key);
+        next[svc.id] = {
+          ...prev[svc.id],
+          ...sanitizeConfig(keys, row.config),
+        };
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    let active = true;
+
+    const loadIntegrations = async () => {
+      try {
+        const data = await apiRequest("/integrations");
+        if (!active) return;
+        applyServerRows(data.integrations || []);
+        setUpdatedLabel("baru saja");
+      } catch (err) {
+        if (!active) return;
+        showToast(err.message || "Gagal memuat status integrasi.");
+      }
+    };
+
+    loadIntegrations();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const connectedCount = services.filter((s) => s.connected).length;
 
-  const handleCheck = () => {
+  const handleCheck = async () => {
     if (checking) return;
     setChecking(true);
-    timers.current.push(
-      setTimeout(() => {
-        setChecking(false);
-        setUpdatedLabel("baru saja");
-        showToast("Pengecekan status selesai (simulasi, data lokal).");
-      }, 900)
-    );
+    try {
+      const data = await apiRequest("/integrations");
+      applyServerRows(data.integrations || []);
+      setUpdatedLabel("baru saja");
+      showToast("Pengecekan status integrasi selesai.");
+    } catch (err) {
+      showToast(err.message || "Gagal memeriksa status integrasi.");
+    } finally {
+      setChecking(false);
+    }
   };
 
   const runEvent = (service, which) => {
@@ -391,26 +484,84 @@ export default function Integrations() {
     setModalId(s.id);
   };
 
-  const handleSave = (id, draft) => {
-    const wasConnected = services.find((s) => s.id === id).connected;
-    setValues((prev) => ({ ...prev, [id]: draft }));
-    setServices((prev) =>
-      prev.map((s) =>
-        s.id === id
-          ? { ...s, connected: true, badge: s.id === "printer" ? s.badge : undefined }
-          : s
-      )
-    );
-    setModalId(null);
-    showToast(wasConnected ? "Pengaturan disimpan." : "Layanan berhasil dihubungkan.");
+  const handleSave = async (id, draft) => {
+    const provider = SERVICE_TO_PROVIDER[id];
+    const svcDef = initialServices.find((s) => s.id === id);
+    const allowedKeys = svcDef ? svcDef.fields.map((f) => f.key) : Object.keys(draft);
+    const cleanConfig = sanitizeConfig(allowedKeys, draft);
+
+    setSaving(true);
+    try {
+      const res = await apiRequest(`/integrations/${provider}`, {
+        method: "PUT",
+        body: JSON.stringify({ config: cleanConfig }),
+      });
+
+      const savedConfig = sanitizeConfig(
+        allowedKeys,
+        res.integration?.config || cleanConfig
+      );
+
+      setValues((prev) => ({ ...prev, [id]: { ...prev[id], ...savedConfig } }));
+      setServices((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                connected: res.integration?.status === "active",
+                badge:
+                  s.id === "printer" && res.integration?.status === "active"
+                    ? s.badge
+                    : undefined,
+              }
+            : s
+        )
+      );
+      setModalId(null);
+      setUpdatedLabel("baru saja");
+      addEvent({
+        channel: svcDef?.title || provider,
+        activity: `Menyimpan konfigurasi ${provider}`,
+        response: "HTTP 200/201 OK",
+        status: "SUKSES",
+      });
+      showToast(res.message || "Pengaturan integrasi disimpan.");
+    } catch (err) {
+      showToast(err.message || "Gagal menyimpan integrasi.");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleDisconnect = (id) => {
-    setServices((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, connected: false, badge: undefined } : s))
-    );
-    setModalId(null);
-    showToast("Layanan diputuskan.");
+  const handleDisconnect = async (id) => {
+    const provider = SERVICE_TO_PROVIDER[id];
+    const svcDef = initialServices.find((s) => s.id === id);
+
+    setSaving(true);
+    try {
+      const res = await apiRequest(`/integrations/${provider}`, {
+        method: "DELETE",
+      });
+
+      setServices((prev) =>
+        prev.map((s) =>
+          s.id === id ? { ...s, connected: false, badge: undefined } : s
+        )
+      );
+      setModalId(null);
+      setUpdatedLabel("baru saja");
+      addEvent({
+        channel: svcDef?.title || provider,
+        activity: `Memutuskan integrasi ${provider}`,
+        response: "HTTP 200 OK",
+        status: "SUKSES",
+      });
+      showToast(res.message || "Integrasi berhasil diputuskan.");
+    } catch (err) {
+      showToast(err.message || "Gagal memutuskan integrasi.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const modalService = services.find((s) => s.id === modalId);
@@ -565,6 +716,7 @@ export default function Integrations() {
           key={modalService.id}
           service={modalService}
           values={values}
+          saving={saving}
           onClose={() => setModalId(null)}
           onSave={handleSave}
           onDisconnect={handleDisconnect}
