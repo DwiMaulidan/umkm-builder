@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
   Download,
@@ -18,93 +18,313 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 
+import { apiRequest } from "../services/api";
 import "./Reports.css";
 
-const topMenus = [
-  {
-    name: "Paket Ayam Bakar Madu",
-    sold: "512 porsi",
-    revenue: "Rp20.480.000",
-    status: "Aman",
-  },
-  {
-    name: "Nasi Goreng Kampung Nusantara",
-    sold: "384 porsi",
-    revenue: "Rp11.520.000",
-    status: "Aman",
-  },
-  {
-    name: "Sop Buntut Sapi Kuah Rempah",
-    sold: "210 porsi",
-    revenue: "Rp14.700.000",
-    status: "Menipis",
-  },
-  {
-    name: "Bebek Goreng Sambal Korek",
-    sold: "185 porsi",
-    revenue: "Rp7.770.000",
-    status: "Aman",
-  },
-  {
-    name: "Es Teh Manis Solo",
-    sold: "920 gelas",
-    revenue: "Rp4.600.000",
-    status: "Aman",
-  },
+const PERIOD_OPTIONS = [
+  { key: "7d", label: "7 Hari Terakhir", days: 7 },
+  { key: "30d", label: "30 Hari Terakhir", days: 30 },
+  { key: "90d", label: "90 Hari Terakhir", days: 90 },
+  { key: "all", label: "Semua Periode", days: null },
 ];
 
-const stockItems = [
-  {
-    name: "Beras Pandan Wangi",
-    usage: "Pemakaian 80 kg/minggu",
-    status: "Perlu restok 2 hari lagi",
-    type: "warning",
-    icon: Utensils,
-  },
-  {
-    name: "Minyak Goreng Sawit",
-    usage: "Pemakaian 45 L/minggu",
-    status: "Perlu restok segera",
-    type: "danger",
-    icon: Droplets,
-  },
-  {
-    name: "Daging Sapi Segar",
-    usage: "Pemakaian 22 kg/minggu",
-    status: "Harga beli +6%",
-    type: "price",
-    icon: Beef,
-  },
-];
+const STOCK_ICONS = [Utensils, Droplets, Beef];
+
+function formatRupiah(value) {
+  return "Rp" + Math.round(Number(value || 0)).toLocaleString("id-ID");
+}
+
+function formatCompactRupiah(value) {
+  const num = Number(value || 0);
+  if (Math.abs(num) >= 1_000_000) {
+    return `Rp${(num / 1_000_000).toFixed(1).replace(".", ",")}Jt`;
+  }
+  if (Math.abs(num) >= 1_000) {
+    return `Rp${Math.round(num / 1_000)}Rb`;
+  }
+  return formatRupiah(num);
+}
+
+function formatShortDate(dateValue) {
+  const dt = new Date(dateValue);
+  if (Number.isNaN(dt.getTime())) return "-";
+  return dt.toLocaleDateString("id-ID", { day: "2-digit", month: "short" });
+}
 
 function Reports() {
-  const [period, setPeriod] = useState("Bulan Ini (1 - 24 Okt 2024)");
+  const [periodKey, setPeriodKey] = useState("30d");
+  const [transactions, setTransactions] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadReportData() {
+      setLoading(true);
+      setErrorMessage("");
+
+      try {
+        const [trxRes, prodRes] = await Promise.all([
+          apiRequest("/transactions"),
+          apiRequest("/products"),
+        ]);
+
+        if (!active) return;
+
+        setTransactions(
+          Array.isArray(trxRes.transactions) ? trxRes.transactions : []
+        );
+        // Sengaja tidak menyaring is_active agar riwayat transaksi produk lama tetap utuh
+        setProducts(Array.isArray(prodRes.products) ? prodRes.products : []);
+      } catch (err) {
+        if (!active) return;
+        setErrorMessage(err.message || "Gagal memuat data laporan.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    loadReportData();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const activePeriod =
+    PERIOD_OPTIONS.find((item) => item.key === periodKey) || PERIOD_OPTIONS[1];
+
+  const filteredTransactions = useMemo(() => {
+    if (!activePeriod.days) return transactions;
+
+    const cutoff = Date.now() - activePeriod.days * 24 * 60 * 60 * 1000;
+    return transactions.filter((trx) => {
+      const ts = trx.created_at ? new Date(trx.created_at).getTime() : NaN;
+      if (Number.isNaN(ts)) return true;
+      return ts >= cutoff;
+    });
+  }, [transactions, activePeriod]);
+
+  const computed = useMemo(() => {
+    const totalSales = filteredTransactions.reduce(
+      (sum, t) => sum + Number(t.total_amount || 0),
+      0
+    );
+    const totalOrders = filteredTransactions.length;
+    const totalQty = filteredTransactions.reduce(
+      (sum, t) => sum + Number(t.quantity || 0),
+      0
+    );
+    const avgTicket = totalOrders > 0 ? totalSales / totalOrders : 0;
+    const avgItemsPerOrder = totalOrders > 0 ? totalQty / totalOrders : 0;
+
+    // Tren harian dari transaksi aktual
+    const dailyMap = new Map();
+    for (const trx of filteredTransactions) {
+      const dt = trx.created_at ? new Date(trx.created_at) : null;
+      const key =
+        dt && !Number.isNaN(dt.getTime())
+          ? dt.toISOString().slice(0, 10)
+          : "unknown";
+      const current = dailyMap.get(key) || {
+        key,
+        label: key === "unknown" ? "-" : formatShortDate(dt),
+        amount: 0,
+        count: 0,
+      };
+      current.amount += Number(trx.total_amount || 0);
+      current.count += 1;
+      dailyMap.set(key, current);
+    }
+
+    const dailySeries = Array.from(dailyMap.values())
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .slice(-8);
+
+    const maxDaily = Math.max(
+      1,
+      ...dailySeries.map((d) => Number(d.amount || 0))
+    );
+
+    const chartPoints =
+      dailySeries.length === 0
+        ? "0,220 650,220"
+        : dailySeries
+            .map((d, idx) => {
+              const x =
+                dailySeries.length === 1
+                  ? 325
+                  : (idx / (dailySeries.length - 1)) * 650;
+              const ratio = Number(d.amount || 0) / maxDaily;
+              const y = 220 - ratio * 185;
+              return `${x.toFixed(1)},${y.toFixed(1)}`;
+            })
+            .join(" ");
+
+    const peakDay =
+      dailySeries.reduce(
+        (best, curr) =>
+          !best || curr.amount > best.amount ? curr : best,
+        null
+      ) || null;
+
+    // Distribusi metode pembayaran
+    const methodTotals = {
+      qris: 0,
+      cash: 0,
+      transfer: 0,
+    };
+
+    for (const trx of filteredTransactions) {
+      const method = String(trx.payment_method || "Cash").toLowerCase();
+      const amount = Number(trx.total_amount || 0);
+      if (method.includes("qris")) {
+        methodTotals.qris += amount;
+      } else if (method.includes("transfer") || method.includes("bank") || method.includes("va")) {
+        methodTotals.transfer += amount;
+      } else {
+        methodTotals.cash += amount;
+      }
+    }
+
+    const paymentShare = (amt) =>
+      totalSales > 0 ? Math.round((amt / totalSales) * 100) : 0;
+
+    // Saluran penjualan (ringkasan berbasis metode transaksi aktual)
+    const channels = [
+      {
+        name: "Kasir / QRIS Instan",
+        amount: methodTotals.qris,
+        pct: paymentShare(methodTotals.qris),
+        barClass: "dine-in",
+      },
+      {
+        name: "Tunai Kasir",
+        amount: methodTotals.cash,
+        pct: paymentShare(methodTotals.cash),
+        barClass: "catering",
+      },
+      {
+        name: "Transfer / VA",
+        amount: methodTotals.transfer,
+        pct: paymentShare(methodTotals.transfer),
+        barClass: "takeaway",
+      },
+    ];
+
+    // Top 5 produk terjual (termasuk produk nonaktif dari histori)
+    const productByName = new Map(
+      products.map((p) => [String(p.name || "").toLowerCase(), p])
+    );
+
+    const productAgg = new Map();
+    for (const trx of filteredTransactions) {
+      const names = String(trx.product || "-")
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s && s !== "-");
+
+      const targets = names.length > 0 ? names : ["Item Transaksi"];
+      const perQty = Number(trx.quantity || 0) / targets.length;
+      const perRev = Number(trx.total_amount || 0) / targets.length;
+
+      for (const name of targets) {
+        const entry = productAgg.get(name) || {
+          name,
+          soldQty: 0,
+          revenue: 0,
+        };
+        entry.soldQty += perQty;
+        entry.revenue += perRev;
+        productAgg.set(name, entry);
+      }
+    }
+
+    const topMenus = Array.from(productAgg.values())
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 5)
+      .map((item) => {
+        const matched = productByName.get(item.name.toLowerCase());
+        const stock = matched ? Number(matched.stock || 0) : null;
+        let status = "Aman";
+        if (matched && matched.is_active === false) {
+          status = "Nonaktif";
+        } else if (stock !== null && stock <= 5) {
+          status = "Menipis";
+        }
+        return {
+          name: item.name,
+          sold: `${Math.round(item.soldQty).toLocaleString("id-ID")} unit`,
+          revenue: formatRupiah(item.revenue),
+          status,
+        };
+      });
+
+    // Pantauan stok produk (termasuk produk nonaktif untuk menjaga konsistensi histori)
+    const stockItems = [...products]
+      .sort((a, b) => Number(a.stock || 0) - Number(b.stock || 0))
+      .slice(0, 3)
+      .map((p, idx) => {
+        const stock = Number(p.stock || 0);
+        const isInactive = p.is_active === false;
+        return {
+          name: p.name || `Produk #${p.id}`,
+          usage: `Sisa stok: ${stock} ${p.unit || "unit"}`,
+          status: isInactive
+            ? "Nonaktif (riwayat terjaga)"
+            : stock <= 5
+              ? "Perlu restok segera"
+              : "Stok aman",
+          type: isInactive ? "price" : stock <= 5 ? "danger" : "warning",
+          icon: STOCK_ICONS[idx % STOCK_ICONS.length],
+        };
+      });
+
+    return {
+      totalSales,
+      totalOrders,
+      totalQty,
+      avgTicket,
+      avgItemsPerOrder,
+      dailySeries,
+      chartPoints,
+      peakDay,
+      channels,
+      qrisPct: paymentShare(methodTotals.qris),
+      cashPct: paymentShare(methodTotals.cash),
+      transferPct: paymentShare(methodTotals.transfer),
+      topMenus,
+      stockItems,
+      totalProductsCount: products.length,
+    };
+  }, [filteredTransactions, products]);
 
   const stats = [
     {
       title: "TOTAL PENJUALAN",
-      value: "Rp94.620.000",
-      description: "+18.4% dibanding bulan lalu",
+      value: formatRupiah(computed.totalSales),
+      description: `Periode: ${activePeriod.label}`,
       icon: Banknote,
       type: "positive",
     },
     {
       title: "TRANSAKSI SELESAI",
-      value: "1.842",
+      value: computed.totalOrders.toLocaleString("id-ID"),
       suffix: "Pesanan",
-      description: "Rata-rata 76 pesanan/hari",
+      description: `${computed.totalQty.toLocaleString("id-ID")} unit terjual`,
       icon: Receipt,
     },
     {
       title: "RATA-RATA TIKET (AOV)",
-      value: "Rp51.360",
-      description: "Stabil • Konsumsi rata-rata 2.4 porsi",
+      value: formatRupiah(computed.avgTicket),
+      description: `Rata-rata ${computed.avgItemsPerOrder.toFixed(1)} unit / pesanan`,
       icon: ShoppingBasket,
     },
     {
-      title: "EFISIENSI ALUR OTOMATIS",
-      value: "98.2%",
-      description: "Pesanan diproses < 15 menit",
+      title: "SUMBER DATA",
+      value: loading ? "Memuat..." : "Live DB",
+      description: "Terisolasi per business_id aktif",
       icon: Zap,
       type: "positive",
     },
@@ -121,8 +341,8 @@ function Reports() {
         <div>
           <h1>Laporan Operasional</h1>
           <p>
-            Ringkasan data riil omzet penjualan, perputaran stok bahan
-            baku, dan efisiensi alur kerja.
+            Ringkasan data riil omzet penjualan, metode pembayaran, produk
+            terjual, dan kondisi stok bisnis aktif.
           </p>
         </div>
 
@@ -130,23 +350,35 @@ function Reports() {
           <div className="reports-period">
             <CalendarDays size={16} />
             <select
-              value={period}
-              onChange={(e) => setPeriod(e.target.value)}
+              value={periodKey}
+              onChange={(e) => setPeriodKey(e.target.value)}
+              aria-label="Pilih periode laporan"
             >
-              <option>Bulan Ini (1 - 24 Okt 2024)</option>
-              <option>Bulan Lalu (1 - 30 Sep 2024)</option>
-              <option>7 Hari Terakhir</option>
-              <option>30 Hari Terakhir</option>
+              {PERIOD_OPTIONS.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
             <ChevronDown size={14} />
           </div>
 
-          <button className="reports-export" onClick={handleExport}>
+          <button
+            type="button"
+            className="reports-export"
+            onClick={handleExport}
+          >
             <Download size={16} />
-            Ekspor Laporan (PDF / Excel)
+            Ekspor Laporan (PDF / Print)
           </button>
         </div>
       </div>
+
+      {errorMessage && (
+        <div className="report-panel" role="alert">
+          <p>{errorMessage}</p>
+        </div>
+      )}
 
       {/* Statistics */}
       <div className="reports-stats">
@@ -154,7 +386,7 @@ function Reports() {
           const Icon = item.icon;
 
           return (
-            <div className="report-stat-card" key={index}>
+            <div className="report-stat-card" key={item.title}>
               <div className="report-stat-top">
                 <span>{item.title}</span>
                 <div className="report-stat-icon">
@@ -164,9 +396,7 @@ function Reports() {
 
               <div className="report-stat-value">
                 {item.value}
-                {item.suffix && (
-                  <small>{item.suffix}</small>
-                )}
+                {item.suffix && <small>{item.suffix}</small>}
               </div>
 
               <div
@@ -190,18 +420,29 @@ function Reports() {
           <div className="report-panel-heading">
             <div>
               <h2>Tren Penjualan Harian</h2>
-              <p>Performa harian 1 s.d. 24 Oktober 2024</p>
+              <p>Performa transaksi pada {activePeriod.label.toLowerCase()}</p>
             </div>
             <div className="chart-legend">
-              <span><i className="legend-dot" /> Omzet Harian</span>
-              <span><i className="legend-line" /> Target (Rp3.5Jt)</span>
+              <span>
+                <i className="legend-dot" /> Omzet Harian
+              </span>
+              <span>
+                <i className="legend-line" /> Puncak:{" "}
+                {computed.peakDay
+                  ? formatCompactRupiah(computed.peakDay.amount)
+                  : "Rp0"}
+              </span>
             </div>
           </div>
 
           <div className="sales-chart">
-            <div className="chart-tooltip">
-              <span>●</span> 15 Okt: Rp5.800.000 (Event Katering)
-            </div>
+            {computed.peakDay && (
+              <div className="chart-tooltip">
+                <span>●</span> {computed.peakDay.label}:{" "}
+                {formatRupiah(computed.peakDay.amount)} ({computed.peakDay.count}{" "}
+                trx)
+              </div>
+            )}
 
             <svg
               viewBox="0 0 650 250"
@@ -211,85 +452,63 @@ function Reports() {
               <line x1="0" y1="35" x2="650" y2="35" />
               <line x1="0" y1="105" x2="650" y2="105" />
               <line x1="0" y1="175" x2="650" y2="175" />
-              <line
-                x1="0"
-                y1="130"
-                x2="650"
-                y2="130"
-                className="target-line"
-              />
               <polyline
-                points="0,170 85,145 170,160 255,105 340,25 425,120 510,85 650,55"
+                points={computed.chartPoints}
                 className="sales-line"
               />
-              <circle cx="340" cy="25" r="5" className="sales-point" />
             </svg>
 
             <div className="chart-labels">
-              <span>01 Okt</span>
-              <span>04 Okt</span>
-              <span>08 Okt</span>
-              <span>12 Okt</span>
-              <span>15 Okt</span>
-              <span>18 Okt</span>
-              <span>21 Okt</span>
-              <span>24 Okt (Hari ini)</span>
+              {computed.dailySeries.length === 0 ? (
+                <span>Belum ada transaksi pada periode ini</span>
+              ) : (
+                computed.dailySeries.map((d) => (
+                  <span key={d.key}>{d.label}</span>
+                ))
+              )}
             </div>
           </div>
         </section>
 
         <section className="report-panel channel-panel">
           <h2>Saluran Penjualan</h2>
-          <p>Distribusi pesanan operasional</p>
+          <p>Distribusi berdasarkan metode pembayaran transaksi</p>
 
           <div className="channel-list">
-            <div className="channel-item">
-              <div className="channel-info">
-                <span>Dine-In / Meja Kasir</span>
-                <strong>54% (Rp51.1Jt)</strong>
+            {computed.channels.map((ch) => (
+              <div className="channel-item" key={ch.name}>
+                <div className="channel-info">
+                  <span>{ch.name}</span>
+                  <strong>
+                    {ch.pct}% ({formatCompactRupiah(ch.amount)})
+                  </strong>
+                </div>
+                <div className="channel-track">
+                  <div
+                    className={`channel-bar ${ch.barClass}`}
+                    style={{ width: `${ch.pct}%` }}
+                  />
+                </div>
               </div>
-              <div className="channel-track">
-                <div className="channel-bar dine-in" />
-              </div>
-            </div>
-
-            <div className="channel-item">
-              <div className="channel-info">
-                <span>Katering & Pre-Order</span>
-                <strong>31% (Rp29.3Jt)</strong>
-              </div>
-              <div className="channel-track">
-                <div className="channel-bar catering" />
-              </div>
-            </div>
-
-            <div className="channel-item">
-              <div className="channel-info">
-                <span>Takeaway / WA Bot</span>
-                <strong>15% (Rp14.2Jt)</strong>
-              </div>
-              <div className="channel-track">
-                <div className="channel-bar takeaway" />
-              </div>
-            </div>
+            ))}
           </div>
 
           <div className="payment-method">
             <h3>METODE PEMBAYARAN</h3>
             <div className="payment-grid">
               <div>
-                <strong className="qris">62%</strong>
+                <strong className="qris">{computed.qrisPct}%</strong>
                 <span>QRIS</span>
                 <small>Dinamis</small>
               </div>
               <div>
-                <strong>26%</strong>
+                <strong>{computed.cashPct}%</strong>
                 <span>Tunai Kasir</span>
               </div>
               <div>
-                <strong className="transfer">12%</strong>
+                <strong className="transfer">{computed.transferPct}%</strong>
                 <span>Transfer</span>
-                <small>Bank</small>
+                <small>Bank / VA</small>
               </div>
             </div>
           </div>
@@ -301,19 +520,17 @@ function Reports() {
         <section className="report-panel top-menu-panel">
           <div className="report-panel-heading">
             <div>
-              <h2>Menu Paling Laris (Top 5)</h2>
-              <p>Kontribusi pendapatan tertinggi periode ini</p>
+              <h2>Produk Terlaris (Top 5)</h2>
+              <p>Kontribusi pendapatan tertinggi (termasuk produk nonaktif)</p>
             </div>
-            <span className="verified-label">
-              Otomatis Terverifikasi
-            </span>
+            <span className="verified-label">Otomatis Terverifikasi</span>
           </div>
 
           <div className="report-table-wrap">
             <table className="report-table">
               <thead>
                 <tr>
-                  <th>Menu Makanan & Minuman</th>
+                  <th>Produk</th>
                   <th>Terjual</th>
                   <th>Kontribusi</th>
                   <th>Status Stok</th>
@@ -321,35 +538,51 @@ function Reports() {
               </thead>
 
               <tbody>
-                {topMenus.map((menu, index) => (
-                  <tr key={menu.name}>
-                    <td>
-                      <div className="top-menu-name">
-                        <span className="menu-rank">{index + 1}</span>
-                        {menu.name}
-                      </div>
-                    </td>
-                    <td>{menu.sold}</td>
-                    <td className="menu-revenue">{menu.revenue}</td>
-                    <td>
-                      <span
-                        className={`stock-status ${
-                          menu.status === "Menipis" ? "low" : "safe"
-                        }`}
-                      >
-                        {menu.status}
-                      </span>
+                {computed.topMenus.length === 0 ? (
+                  <tr>
+                    <td colSpan={4}>
+                      {loading
+                        ? "Memuat data produk terjual..."
+                        : "Belum ada transaksi pada periode ini."}
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  computed.topMenus.map((menu, index) => (
+                    <tr key={menu.name}>
+                      <td>
+                        <div className="top-menu-name">
+                          <span className="menu-rank">{index + 1}</span>
+                          {menu.name}
+                        </div>
+                      </td>
+                      <td>{menu.sold}</td>
+                      <td className="menu-revenue">{menu.revenue}</td>
+                      <td>
+                        <span
+                          className={`stock-status ${
+                            menu.status === "Menipis" ? "low" : "safe"
+                          }`}
+                        >
+                          {menu.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
 
           <div className="report-panel-footer">
-            <span>Menampilkan 5 dari 34 menu aktif</span>
-            <button type="button">
-              Lihat Semua Menu <ArrowUpRight size={14} />
+            <span>
+              Menampilkan {computed.topMenus.length} produk dari{" "}
+              {computed.totalProductsCount} produk tercatat
+            </span>
+            <button
+              type="button"
+              onClick={() => window.location.assign("/transactions")}
+            >
+              Lihat Transaksi <ArrowUpRight size={14} />
             </button>
           </div>
         </section>
@@ -357,32 +590,38 @@ function Reports() {
         <section className="report-panel stock-panel">
           <div className="report-panel-heading">
             <div>
-              <h2>Perputaran Stok Bahan Baku</h2>
-              <p>Monitoring inventaris dapur & peringatan restok</p>
+              <h2>Monitoring Stok Produk</h2>
+              <p>Urutan stok terendah untuk antisipasi restok</p>
             </div>
             <Package size={23} />
           </div>
 
           <div className="stock-list">
-            {stockItems.map((item) => {
-              const Icon = item.icon;
+            {computed.stockItems.length === 0 ? (
+              <p className="report-empty">
+                {loading ? "Memuat stok..." : "Belum ada data produk."}
+              </p>
+            ) : (
+              computed.stockItems.map((item) => {
+                const Icon = item.icon;
 
-              return (
-                <div
-                  className={`stock-item ${item.type}`}
-                  key={item.name}
-                >
-                  <div className="stock-icon">
-                    <Icon size={20} />
+                return (
+                  <div
+                    className={`stock-item ${item.type}`}
+                    key={item.name}
+                  >
+                    <div className="stock-icon">
+                      <Icon size={20} />
+                    </div>
+                    <div className="stock-details">
+                      <strong>{item.name}</strong>
+                      <span>{item.usage}</span>
+                    </div>
+                    <span className="stock-alert">{item.status}</span>
                   </div>
-                  <div className="stock-details">
-                    <strong>{item.name}</strong>
-                    <span>{item.usage}</span>
-                  </div>
-                  <span className="stock-alert">{item.status}</span>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
 
           <div className="workflow-efficiency">
@@ -390,13 +629,17 @@ function Reports() {
               <Timer size={23} />
             </div>
             <div>
-              <span>EFISIENSI WORKFLOW AKTIF</span>
+              <span>KONSISTENSI MUTASI STOK</span>
               <strong>
-                Penghematan waktu catat manual diperkirakan
-                3.5 jam/hari
+                Pengurangan stok & riwayat OUT tercatat otomatis via transaksi
               </strong>
             </div>
-            <button type="button">Audit Log</button>
+            <button
+              type="button"
+              onClick={() => window.location.assign("/workflows")}
+            >
+              Workflow
+            </button>
           </div>
         </section>
       </div>
