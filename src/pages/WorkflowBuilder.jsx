@@ -62,6 +62,7 @@ import {
   getSelectedTemplate,
   workflowTemplates,
 } from "../data/workflowTemplates";
+import { useAuth } from "../context/AuthContext";
 import "./WorkflowBuilder.css";
 
 // ===============================
@@ -584,6 +585,10 @@ function ConfigPanel({ node, terminal, outputs, onLink, onApply, onDelete, onClo
 // ===============================
 
 function WorkflowBuilder() {
+  const { business, user } = useAuth();
+  const businessScopeKey = String(business?.id ?? user?.id ?? "default");
+  const prevScopeRef = useRef(businessScopeKey);
+
   const initial = useMemo(() => loadWorkflowDraft(), []);
 
   const [name, setName] = useState(initial?.name || DEFAULT_WORKFLOW_NAME);
@@ -619,6 +624,28 @@ function WorkflowBuilder() {
   const linkRef = useRef(null);
   const dragRef = useRef(null);
   const timersRef = useRef([]);
+
+  useEffect(() => {
+    if (prevScopeRef.current === businessScopeKey) return;
+    prevScopeRef.current = businessScopeKey;
+
+    const freshFlow = createDefaultFlow();
+    setName(DEFAULT_WORKFLOW_NAME);
+    setLive(true);
+    setFlow(freshFlow);
+    setPast([]);
+    setFuture([]);
+    setVersion((v) => v + 1);
+    setSelectedId(freshFlow?.nodes?.[0]?.id ?? null);
+    setSelectedEdgeId(null);
+    setLinking(null);
+    setRunningId(null);
+    setTesting(false);
+    setConfirmNew(false);
+    setQuery("");
+    setZoom(100);
+    setToast(null);
+  }, [businessScopeKey]);
 
   const scale = zoom / 100;
 
