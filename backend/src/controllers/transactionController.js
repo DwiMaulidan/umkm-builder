@@ -11,6 +11,8 @@ const getTransactions = async (req, res) => {
         t.payment_method,
         t.created_at,
         c.name AS customer,
+        c.phone AS customer_phone,
+        c.email AS customer_email,
         COALESCE(
           STRING_AGG(p.name, ', ' ORDER BY p.name),
           '-'
@@ -27,8 +29,8 @@ const getTransactions = async (req, res) => {
         ON p.id = ti.product_id
        AND p.business_id = ti.business_id
       WHERE t.business_id = $1
-      GROUP BY t.id, c.name
-      ORDER BY t.created_at DESC`,
+      GROUP BY t.id, c.name, c.phone, c.email
+      ORDER BY t.created_at DESC, t.id DESC`,
       [req.user.businessId]
     );
 
@@ -43,86 +45,116 @@ const getTransactions = async (req, res) => {
 
 const createTransaction = async (req, res) => {
   const client = await pool.connect();
-  let transactionStarted = false;
 
   try {
-    const { customer, productId, quantity, paymentMethod } = req.body;
-    const businessId = req.user.businessId;
+    const {
+      customer,
+      customerId: requestedCustomerId,
+      customerPhone,
+      customerEmail,
+      createNewCustomer,
+      productId,
+      quantity,
+      paymentMethod,
+    } = req.body;
+
+    const trimmedCustomer = typeof customer === "string" ? customer.trim() : "";
+    if (!trimmedCustomer) {
+      return res.status(400).json({ message: "Nama pelanggan harus diisi" });
+    }
+
     const parsedQuantity = Number(quantity);
-
-    if (!customer || !customer.trim()) {
-      return res.status(400).json({
-        message: "Nama pelanggan harus diisi",
-      });
+    if (!Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
+      return res.status(400).json({ message: "Jumlah pembelian minimal 1" });
     }
 
-    if (
-      !productId ||
-      !Number.isInteger(parsedQuantity) ||
-      parsedQuantity < 1
-    ) {
-      return res.status(400).json({
-        message: "Produk atau jumlah pembelian tidak valid",
-      });
-    }
+    const businessId = req.user.businessId;
 
     await client.query("BEGIN");
-    transactionStarted = true;
 
     const productResult = await client.query(
-      `SELECT id, name, price, stock
+      `SELECT id, name, price, stock, is_active
        FROM products
        WHERE id = $1
          AND business_id = $2
-         AND is_active = TRUE
        FOR UPDATE`,
       [productId, businessId]
     );
 
     if (productResult.rows.length === 0) {
-      throw Object.assign(
-        new Error("Produk tidak ditemukan"),
-        { status: 404 }
-      );
+      throw Object.assign(new Error("Produk tidak ditemukan"), { status: 404 });
     }
 
     const product = productResult.rows[0];
+    if (product.is_active === false) {
+      throw Object.assign(new Error("Produk sudah tidak aktif"), { status: 400 });
+    }
 
-    if (parsedQuantity > product.stock) {
+    if (parsedQuantity > Number(product.stock)) {
       throw Object.assign(
         new Error("Jumlah pembelian melebihi stok tersedia"),
         { status: 400 }
       );
     }
 
-    let customerResult = await client.query(
-      `SELECT id
-       FROM customers
-       WHERE business_id = $1
-         AND LOWER(name) = LOWER($2)
-       LIMIT 1`,
-      [businessId, customer.trim()]
-    );
+    let customerId = null;
 
-    let customerId;
-
-    if (customerResult.rows.length > 0) {
-      customerId = customerResult.rows[0].id;
-    } else {
-      customerResult = await client.query(
-        `INSERT INTO customers (business_id, name)
-         VALUES ($1, $2)
-         RETURNING id`,
-        [businessId, customer.trim()]
+    if (requestedCustomerId) {
+      const byId = await client.query(
+        `SELECT id
+         FROM customers
+         WHERE id = $1
+           AND business_id = $2
+         LIMIT 1`,
+        [requestedCustomerId, businessId]
       );
+      if (byId.rows.length > 0) {
+        customerId = byId.rows[0].id;
+      }
+    }
 
-      customerId = customerResult.rows[0].id;
+    const normalizedPhone =
+      typeof customerPhone === "string" ? customerPhone.trim() : "";
+    const normalizedEmail =
+      typeof customerEmail === "string"
+        ? customerEmail.trim().toLowerCase()
+        : "";
+
+    if (!customerId && !createNewCustomer && (normalizedPhone || normalizedEmail)) {
+      const byContact = await client.query(
+        `SELECT id
+         FROM customers
+         WHERE business_id = $1
+           AND (
+             ($2 <> '' AND phone = $2)
+             OR ($3 <> '' AND LOWER(email) = $3)
+           )
+         LIMIT 1`,
+        [businessId, normalizedPhone, normalizedEmail]
+      );
+      if (byContact.rows.length > 0) {
+        customerId = byContact.rows[0].id;
+      }
+    }
+
+    if (!customerId) {
+      const insertedCustomer = await client.query(
+        `INSERT INTO customers (business_id, name, phone, email)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id`,
+        [
+          businessId,
+          trimmedCustomer,
+          normalizedPhone || null,
+          normalizedEmail || null,
+        ]
+      );
+      customerId = insertedCustomer.rows[0].id;
     }
 
     const price = Number(product.price);
     const subtotal = price * parsedQuantity;
-    const invoiceNumber =
-      `INV-${Date.now()}-${randomBytes(3).toString("hex")}`;
+    const invoiceNumber = `INV-${Date.now()}-${randomBytes(3).toString("hex")}`;
 
     const transactionResult = await client.query(
       `INSERT INTO transactions (
@@ -133,44 +165,39 @@ const createTransaction = async (req, res) => {
         customer_id
       )
       VALUES ($1, $2, $3, $4, $5)
-      RETURNING id, invoice_number, total_amount,
-                payment_method, created_at`,
-      [
-        businessId,
-        invoiceNumber,
-        subtotal,
-        paymentMethod || "Cash",
-        customerId,
-      ]
+      RETURNING id, invoice_number, total_amount, payment_method, created_at`,
+      [businessId, invoiceNumber, subtotal, paymentMethod || "Cash", customerId]
     );
 
     const transaction = transactionResult.rows[0];
 
     await client.query(
       `INSERT INTO transaction_items (
+        business_id,
         transaction_id,
         product_id,
         quantity,
         price,
-        subtotal,
-        business_id
+        subtotal
       )
       VALUES ($1, $2, $3, $4, $5, $6)`,
       [
+        businessId,
         transaction.id,
         product.id,
         parsedQuantity,
         price,
         subtotal,
-        businessId,
       ]
     );
 
+    const nextStock = Number(product.stock) - parsedQuantity;
     await client.query(
       `UPDATE products
-       SET stock = stock - $1
-       WHERE id = $2 AND business_id = $3`,
-      [parsedQuantity, product.id, businessId]
+       SET stock = $1
+       WHERE id = $2
+         AND business_id = $3`,
+      [nextStock, product.id, businessId]
     );
 
     await client.query(
@@ -178,43 +205,42 @@ const createTransaction = async (req, res) => {
         business_id,
         product_id,
         movement_type,
-        quantity,
-        transaction_id,
-        notes
+        quantity_change,
+        reference_type,
+        reference_id,
+        note
       )
-      VALUES ($1, $2, 'OUT', $3, $4, $5)`,
+      VALUES ($1, $2, 'OUT', $3, 'transaction', $4, $5)`,
       [
         businessId,
         product.id,
-        parsedQuantity,
+        -parsedQuantity,
         transaction.id,
         `Penjualan ${invoiceNumber}`,
       ]
     );
 
     await client.query("COMMIT");
-    transactionStarted = false;
 
     res.status(201).json({
       message: "Transaksi berhasil disimpan",
       transaction: {
         ...transaction,
-        customer: customer.trim(),
+        customer: trimmedCustomer,
+        customer_id: customerId,
         product: product.name,
         quantity: parsedQuantity,
       },
     });
   } catch (error) {
-    if (transactionStarted) {
-      await client.query("ROLLBACK");
-    }
-
+    await client.query("ROLLBACK");
     console.error("Create transaction error:", error);
-
-    res.status(error.status || 500).json({
-      message: error.status
-        ? error.message
-        : "Gagal menyimpan transaksi",
+    const status = error.status || 500;
+    res.status(status).json({
+      message:
+        status === 400 || status === 404
+          ? error.message
+          : "Gagal menyimpan transaksi",
     });
   } finally {
     client.release();
