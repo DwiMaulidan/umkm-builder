@@ -65,7 +65,8 @@ export const AuthProvider = ({ children }) => {
         const data = await apiRequest("/auth/me");
 
         setToken(savedToken);
-        setUser(data.user);
+        // /auth/me hanya mengirim id & role, jadi nama/email tetap dari sesi tersimpan
+        setUser((prev) => ({ ...prev, role: data.user?.role ?? prev?.role }));
 
         // Business tetap menggunakan data sesi yang tersimpan.
         const savedBusiness = localStorage.getItem("umkm_business");
@@ -119,6 +120,29 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     clearSession();
   };
+  
+  const refreshProfile = async () => {
+    try {
+      const data = await apiRequest("/profile");
+      const profile = data.profile || {};
+
+      const updatedUser = {
+        ...user,
+        name: profile.user_name || user?.name,
+      };
+      const updatedBusiness = {
+        ...business,
+        name: profile.business_name || business?.name,
+      };
+
+      localStorage.setItem("umkm_user", JSON.stringify(updatedUser));
+      localStorage.setItem("umkm_business", JSON.stringify(updatedBusiness));
+      setUser(updatedUser);
+      setBusiness(updatedBusiness);
+    } catch (error) {
+      console.error("Gagal memperbarui profil:", error.message);
+    }
+  };
 
   return (
     <AuthContext.Provider
@@ -132,6 +156,7 @@ export const AuthProvider = ({ children }) => {
         login,
         register,
         logout,
+        refreshProfile,
       }}
     >
       {children}
