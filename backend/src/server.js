@@ -1,3 +1,4 @@
+
 require("dotenv").config();
 
 if (!process.env.JWT_SECRET) {
@@ -8,6 +9,7 @@ if (!process.env.JWT_SECRET) {
 const express = require("express");
 const cors = require("cors");
 const pool = require("./config/database");
+
 const authRoutes = require("./routes/authRoutes");
 const authenticateToken = require("./middleware/authMiddleware");
 const productRoutes = require("./routes/productRoutes");
@@ -15,6 +17,7 @@ const customerRoutes = require("./routes/customerRoutes");
 const categoryRoutes = require("./routes/categoryRoutes");
 const integrationRoutes = require("./routes/integrationRoutes");
 const transactionRoutes = require("./routes/transactionRoutes");
+const profileRoutes = require("./routes/profileRoutes");
 
 const app = express();
 
@@ -27,6 +30,7 @@ app.use("/api/customers", customerRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/integrations", integrationRoutes);
 app.use("/api/transactions", transactionRoutes);
+app.use("/api/profile", profileRoutes);
 
 app.get("/", (req, res) => {
   res.json({
@@ -44,6 +48,7 @@ app.get("/api/health/db", async (req, res) => {
     });
   } catch (error) {
     console.error(error);
+
     res.status(500).json({
       message: "Database connection failed",
     });
