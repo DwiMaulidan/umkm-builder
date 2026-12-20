@@ -42,8 +42,12 @@ function Transactions() {
     loadData();
   }, []);
 
+  const sellableProducts = products.filter(
+    (p) => p.is_active !== false && Number(p.stock) > 0
+  );
+
   const selected =
-    products.find(
+    sellableProducts.find(
       (p) => String(p.id) === String(selectedProduct)
     ) || null;
 
@@ -54,6 +58,28 @@ function Transactions() {
 
   function formatRupiah(value) {
     return "Rp" + Number(value).toLocaleString("id-ID");
+  }
+
+  function validateQuantityMessage(inputEl, currentProduct) {
+    if (!inputEl) return;
+
+    if (!currentProduct) {
+      inputEl.setCustomValidity("Pilih produk terlebih dahulu.");
+      return;
+    }
+
+    const val = Number(inputEl.value);
+    const maxStock = Number(currentProduct.stock);
+
+    if (!Number.isInteger(val) || val < 1) {
+      inputEl.setCustomValidity("Jumlah pembelian minimal 1.");
+    } else if (val > maxStock) {
+      inputEl.setCustomValidity(
+        `Jumlah pembelian tidak boleh melebihi stok (${maxStock}).`
+      );
+    } else {
+      inputEl.setCustomValidity("");
+    }
   }
 
   async function submitTransaction(e) {
@@ -134,8 +160,8 @@ function Transactions() {
 
         <div className="stat-card">
           <span>Produk Tersedia</span>
-          <h2>{products.filter((p) => Number(p.stock) > 0).length}</h2>
-          <small>Jenis produk dengan stok</small>
+          <h2>{sellableProducts.length}</h2>
+          <small>Jenis produk aktif dengan stok</small>
         </div>
       </div>
 
@@ -166,13 +192,11 @@ function Transactions() {
               }}
             >
               <option value="">Pilih Produk</option>
-              {products
-                .filter((p) => Number(p.stock) > 0)
-                .map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.name} — Stok {p.stock}
-                  </option>
-                ))}
+              {sellableProducts.map((p) => (
+                <option key={p.id} value={String(p.id)}>
+                  {p.name} — Stok {p.stock}
+                </option>
+              ))}
             </select>
           </label>
 
@@ -184,8 +208,10 @@ function Transactions() {
               max={selected ? selected.stock : 1}
               value={quantity}
               disabled={!selected}
+              onInvalid={(e) => validateQuantityMessage(e.currentTarget, selected)}
               onChange={(e) => {
                 const value = e.target.value;
+                e.currentTarget.setCustomValidity("");
 
                 if (value === "") {
                   setQuantity("");
@@ -237,56 +263,6 @@ function Transactions() {
           <span className="live-badge">
             {orders.length} Transaksi
           </span>
-        </div>
-
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID Transaksi</th>
-                <th>Pelanggan</th>
-                <th>Produk</th>
-                <th>Jumlah</th>
-                <th>Total</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan="6" className="empty-orders">
-                    Memuat data transaksi...
-                  </td>
-                </tr>
-              ) : orders.length === 0 ? (
-                <tr>
-                  <td colSpan="6" className="empty-orders">
-                    Belum ada transaksi. Silakan buat transaksi pertama.
-                  </td>
-                </tr>
-              ) : (
-                orders.map((order) => (
-                  <tr key={order.id}>
-                    <td className="order-id">{order.id}</td>
-                    <td>
-                      <strong>{order.customer}</strong>
-                    </td>
-                    <td>{order.product}</td>
-                    <td>{order.quantity}</td>
-                    <td>
-                      <strong>{formatRupiah(order.total)}</strong>
-                    </td>
-                    <td>
-                      <span className="status-badge">
-                        {order.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
         </div>
       </div>
     </div>

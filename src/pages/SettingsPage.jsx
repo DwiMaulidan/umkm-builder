@@ -1,5 +1,6 @@
-
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { apiRequest } from "../services/api";
+import { useAuth } from "../context/AuthContext";
 import {
   Building2,
   MapPin,
@@ -39,29 +40,20 @@ const tabs = [
 ];
 
 const initialBusiness = {
-  name: "Depot Rasa Nusantara",
-  category: "Kuliner & Restoran Cepat Saji",
-  nib: "9120003482910",
-  npwp: "72.482.910.1-604.000 (PP 23 0.5%)",
-  description:
-    "Masakan tradisional khas nusantara, paket katering kantor, dan oleh-oleh sambal kemasan.",
-  address:
-    "Jl. Rungkut Madya No. 45, Rungkut Kidul, Surabaya, Jawa Timur 60293",
-  phone: "+62 812-3456-7890",
-  weekdayOpen: "08:00",
-  weekdayClose: "20:00",
-  weekendOpen: "08:00",
-  weekendClose: "21:30",
-  receiptHeader: "Depot Rasa Nusantara - Nikmat Rasa Tradisi",
-  receiptFooter:
-    "Terima kasih atas kunjungan Anda! Ikuti Instagram @depotrasanusantara",
+  name: "",
+  category: "",
+  nib: "",
+  npwp: "",
+  description: "",
+  address: "",
+  phone: "",
+  weekdayOpen: "",
+  weekdayClose: "",
+  weekendOpen: "",
+  weekendClose: "",
+  receiptHeader: "",
+  receiptFooter: "",
 };
-
-const initialStaff = [
-  { id: 1, name: "Mas Dani", role: "Kasir Depan", access: "POS", initials: "MD", color: "bg-cyan-100 text-cyan-800" },
-  { id: 2, name: "Pak Joko", role: "Kepala Dapur", access: "KDS & Stok", initials: "PJ", color: "bg-orange-100 text-orange-800" },
-  { id: 3, name: "Siti Nurhaliza", role: "Keuangan", access: "Buku Kas", initials: "SN", color: "bg-indigo-100 text-indigo-800" },
-];
 
 function Toggle({ checked, onChange }) {
   return (
@@ -129,10 +121,16 @@ function SettingCard({ children, className = "" }) {
 }
 
 export default function SettingsPage() {
+  const { user, business: authBusiness, refreshProfile } = useAuth();
+
   const [activeTab, setActiveTab] = useState("profil");
   const [business, setBusiness] = useState(initialBusiness);
   const [savedBusiness, setSavedBusiness] = useState(initialBusiness);
-  const [staff, setStaff] = useState(initialStaff);
+  const [businessLoading, setBusinessLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [staff, setStaff] = useState([]);
+  const [staffLoading, setStaffLoading] = useState(true);
+  const [staffError, setStaffError] = useState("");
   const [acceptOrders, setAcceptOrders] = useState(true);
   const [qris, setQris] = useState(true);
   const [notifications, setNotifications] = useState({
@@ -147,6 +145,26 @@ export default function SettingsPage() {
     autoReport: false,
     autoInvoice: true,
   });
+  const [savedNotifications, setSavedNotifications] = useState({
+  orders: true,
+  stock: true,
+  payments: true,
+  whatsapp: true,
+  email: false,
+});
+
+const [savedWorkflow, setSavedWorkflow] = useState({
+  autoStock: true,
+  autoReport: false,
+  autoInvoice: true,
+});
+
+const [currentPassword, setCurrentPassword] = useState("");
+const [newPassword, setNewPassword] = useState("");
+const [confirmPassword, setConfirmPassword] = useState("");
+const [passwordSaving, setPasswordSaving] = useState(false);
+
+const [settingsLoading, setSettingsLoading] = useState(true);
   const [security, setSecurity] = useState({
     twoFactor: false,
     loginAlert: true,
@@ -155,22 +173,212 @@ export default function SettingsPage() {
   const [newStaffName, setNewStaffName] = useState("");
   const [newStaffRole, setNewStaffRole] = useState("Kasir");
   const [message, setMessage] = useState("");
+  const [messageError, setMessageError] = useState(false);
+
+  // Mengambil profil bisnis dari backend
+  useEffect(() => {
+    let mounted = true;
+
+    const loadBusiness = async () => {
+      try {
+        setBusinessLoading(true);
+
+        const data = await apiRequest("/business");
+
+        if (!mounted) return;
+
+        const businessData = {
+          ...initialBusiness,
+          name: data.business.name || "",
+          address: data.business.address || "",
+          phone: data.business.phone || "",
+        };
+
+        setBusiness(businessData);
+        setSavedBusiness(businessData);
+      } catch (error) {
+        if (mounted) {
+          setMessage(error.message || "Gagal mengambil profil bisnis");
+          setMessageError(true);
+        }
+      } finally {
+        if (mounted) setBusinessLoading(false);
+      }
+    };
+
+    loadBusiness();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const updateBusiness = (key, value) => {
     setBusiness((prev) => ({ ...prev, [key]: value }));
   };
 
-  const saveChanges = () => {
-    setSavedBusiness({ ...business });
-    setMessage("Perubahan berhasil disimpan!");
-    setTimeout(() => setMessage(""), 3000);
+  useEffect(() => {
+  let mounted = true;
+
+  const loadMembers = async () => {
+    try {
+      setStaffLoading(true);
+      setStaffError("");
+
+      const data = await apiRequest("/business/members");
+
+      if (!mounted) return;
+
+      const mappedMembers = (data.members || []).map((member) => {
+        const name = member.name || "Tanpa nama";
+
+        return {
+          id: member.membership_id,
+          userId: member.user_id,
+          name,
+          email: member.email || "",
+          role: member.role || "staff",
+          initials: name
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((word) => word[0])
+            .join("")
+            .slice(0, 2)
+            .toUpperCase(),
+          color:
+            member.role === "owner"
+              ? "bg-teal-100 text-teal-800"
+              : member.role === "admin"
+                ? "bg-orange-100 text-orange-800"
+                : "bg-indigo-100 text-indigo-800",
+        };
+      });
+
+      setStaff(mappedMembers);
+    } catch (error) {
+      console.error("Gagal mengambil anggota bisnis:", error);
+
+      if (mounted) {
+        setStaffError(error.message || "Gagal memuat anggota bisnis");
+      }
+    } finally {
+      if (mounted) {
+        setStaffLoading(false);
+      }
+    }
   };
 
-  const cancelChanges = () => {
-    setBusiness({ ...savedBusiness });
-    setMessage("Perubahan dibatalkan.");
-    setTimeout(() => setMessage(""), 3000);
+  loadMembers();
+
+  return () => {
+    mounted = false;
   };
+}, []);
+
+// Mengambil preferensi notifikasi dan workflow
+useEffect(() => {
+  let mounted = true;
+
+  const loadSettings = async () => {
+    try {
+      setSettingsLoading(true);
+
+      const data = await apiRequest("/business/settings");
+
+      if (!mounted) return;
+
+      const loadedNotifications = {
+        ...savedNotifications,
+        ...data.settings.notifications,
+      };
+
+      const loadedWorkflow = {
+        ...savedWorkflow,
+        ...data.settings.workflow,
+      };
+
+      setNotifications(loadedNotifications);
+      setSavedNotifications(loadedNotifications);
+
+      setWorkflow(loadedWorkflow);
+      setSavedWorkflow(loadedWorkflow);
+    } catch (error) {
+      console.error("Gagal mengambil pengaturan bisnis:", error);
+
+      if (mounted) {
+        setMessage(error.message || "Gagal memuat pengaturan bisnis");
+        setMessageError(true);
+      }
+    } finally {
+      if (mounted) setSettingsLoading(false);
+    }
+  };
+
+  loadSettings();
+
+  return () => {
+    mounted = false;
+  };
+}, []);
+
+  // Menyimpan profil dan preferensi bisnis
+const saveChanges = async () => {
+  try {
+    setSaving(true);
+    setMessage("");
+    setMessageError(false);
+
+    const [businessData] = await Promise.all([
+      apiRequest("/business", {
+        method: "PUT",
+        body: JSON.stringify({
+          name: business.name,
+          address: business.address,
+          phone: business.phone,
+        }),
+      }),
+
+      apiRequest("/business/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          notifications,
+          workflow,
+        }),
+      }),
+    ]);
+
+    const updatedBusiness = {
+      ...business,
+      name: businessData.business.name || "",
+      address: businessData.business.address || "",
+      phone: businessData.business.phone || "",
+    };
+
+    setBusiness(updatedBusiness);
+    setSavedBusiness(updatedBusiness);
+
+    setSavedNotifications({ ...notifications });
+    setSavedWorkflow({ ...workflow });
+
+    await refreshProfile();
+
+    setMessage("Pengaturan bisnis berhasil disimpan!");
+  } catch (error) {
+    setMessage(error.message || "Gagal menyimpan pengaturan bisnis");
+    setMessageError(true);
+  } finally {
+    setSaving(false);
+  }
+};
+
+  const cancelChanges = () => {
+  setBusiness({ ...savedBusiness });
+  setNotifications({ ...savedNotifications });
+  setWorkflow({ ...savedWorkflow });
+
+  setMessage("Perubahan dibatalkan.");
+  setMessageError(false);
+};
 
   const addStaff = () => {
     if (!newStaffName.trim()) return;
@@ -405,92 +613,61 @@ export default function SettingsPage() {
   );
 
   const renderStaf = () => (
-    <SettingCard>
-      <SectionTitle
-        icon={Users}
-        title="Pengguna & Hak Akses Staf"
-        subtitle="Kelola anggota tim dan batas akses setiap karyawan"
-        badge={`${staff.length} OPERATOR AKTIF`}
-      />
+  <SettingCard>
+    <SectionTitle
+      icon={Users}
+      title="Pengguna & Hak Akses Staf"
+      subtitle="Daftar anggota yang terdaftar pada bisnis ini"
+      badge={`${staff.length} ANGGOTA`}
+    />
 
+    {staffLoading ? (
+      <p className="py-6 text-center text-sm text-slate-500">
+        Memuat anggota bisnis...
+      </p>
+    ) : staffError ? (
+      <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
+        {staffError}
+      </p>
+    ) : staff.length === 0 ? (
+      <p className="py-6 text-center text-sm text-slate-500">
+        Belum ada anggota bisnis.
+      </p>
+    ) : (
       <div className="space-y-3">
         {staff.map((person) => (
-          <div key={person.id} className="flex items-center gap-3 rounded-lg bg-[#eef3ff] p-3">
-            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold ${person.color}`}>
+          <div
+            key={person.id}
+            className="flex items-center gap-3 rounded-lg bg-[#eef3ff] p-3"
+          >
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold ${person.color}`}
+            >
               {person.initials}
             </div>
+
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-800">{person.name}</p>
+              <p className="text-sm font-semibold text-slate-800">
+                {person.name}
+              </p>
               <p className="text-xs text-slate-500">
-                {person.role} • {person.access}
+                {person.email}
+              </p>
+              <p className="mt-1 text-xs font-semibold capitalize text-teal-800">
+                {person.role}
               </p>
             </div>
-            <button
-              onClick={() => {
-                const updated = prompt("Ubah jabatan staf:", person.role);
-                if (updated?.trim()) {
-                  setStaff((prev) =>
-                    prev.map((s) => s.id === person.id ? { ...s, role: updated } : s)
-                  );
-                }
-              }}
-              className="rounded bg-white px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-50"
-            >
-              Edit
-            </button>
-            <button
-              onClick={() => removeStaff(person.id)}
-              title="Hapus staf"
-              className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-            >
-              <Trash2 size={15} />
-            </button>
           </div>
         ))}
       </div>
+    )}
 
-      {showStaffForm && (
-        <div className="mt-4 space-y-3 rounded-lg border border-teal-100 bg-teal-50/50 p-4">
-          <h3 className="text-sm font-bold">Undang Karyawan Baru</h3>
-          <Field
-            label="Nama Karyawan"
-            value={newStaffName}
-            onChange={(e) => setNewStaffName(e.target.value)}
-            placeholder="Masukkan nama karyawan"
-          />
-          <label className="block">
-            <span className="mb-1.5 block text-xs font-semibold">Jabatan</span>
-            <select
-              value={newStaffRole}
-              onChange={(e) => setNewStaffRole(e.target.value)}
-              className="w-full rounded-md bg-white px-3 py-2.5 text-sm"
-            >
-              <option>Kasir</option>
-              <option>Kepala Dapur</option>
-              <option>Keuangan</option>
-              <option>Admin</option>
-              <option>Operator</option>
-            </select>
-          </label>
-          <div className="flex gap-2">
-            <button onClick={addStaff} className="rounded-md bg-teal-700 px-4 py-2 text-xs font-semibold text-white">
-              Tambahkan
-            </button>
-            <button onClick={() => setShowStaffForm(false)} className="rounded-md bg-white px-4 py-2 text-xs">
-              Batal
-            </button>
-          </div>
-        </div>
-      )}
-
-      <button
-        onClick={() => setShowStaffForm(true)}
-        className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-teal-700 py-3 text-sm font-semibold text-white transition hover:bg-teal-800"
-      >
-        <UserPlus size={16} /> Undang Karyawan Baru
-      </button>
-    </SettingCard>
-  );
+    <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+      Fitur undang anggota, ubah role, dan hapus anggota belum
+      tersedia. Daftar ini menampilkan data anggota dari database.
+    </p>
+  </SettingCard>
+);
 
   const renderNotifikasi = () => (
     <SettingCard>
@@ -553,6 +730,52 @@ export default function SettingsPage() {
     </SettingCard>
   );
 
+  const handleChangePassword = async () => {
+  if (!currentPassword || !newPassword || !confirmPassword) {
+    setMessage("Semua kolom password wajib diisi.");
+    setMessageError(true);
+    return;
+  }
+
+  if (newPassword.length < 8) {
+    setMessage("Password baru minimal 8 karakter.");
+    setMessageError(true);
+    return;
+  }
+
+  if (newPassword !== confirmPassword) {
+    setMessage("Konfirmasi password tidak cocok.");
+    setMessageError(true);
+    return;
+  }
+
+  try {
+    setPasswordSaving(true);
+    setMessage("");
+    setMessageError(false);
+
+    await apiRequest("/auth/password", {
+      method: "PUT",
+      body: JSON.stringify({
+        currentPassword,
+        newPassword,
+      }),
+    });
+
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+
+    setMessage("Password berhasil diperbarui!");
+    setMessageError(false);
+  } catch (error) {
+    setMessage(error.message || "Gagal memperbarui password.");
+    setMessageError(true);
+  } finally {
+    setPasswordSaving(false);
+  }
+};
+
   const renderKeamanan = () => (
     <SettingCard>
       <SectionTitle
@@ -577,15 +800,49 @@ export default function SettingsPage() {
         />
       </div>
       <div className="mt-6 border-t border-slate-100 pt-5">
-        <h3 className="mb-2 text-sm font-bold text-slate-800">Ganti Password</h3>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Password Baru" value="" placeholder="Masukkan password baru" type="password" onChange={() => {}} />
-          <Field label="Konfirmasi Password" value="" placeholder="Ulangi password baru" type="password" onChange={() => {}} />
-        </div>
-        <p className="mt-2 text-[11px] text-slate-500">
-          Fitur perubahan password perlu dihubungkan dengan autentikasi backend.
-        </p>
-      </div>
+  <h3 className="mb-2 text-sm font-bold text-slate-800">
+    Ganti Password
+  </h3>
+
+  <div className="grid gap-3 sm:grid-cols-2">
+    <Field
+  label="Password Lama"
+  value={currentPassword}
+  placeholder="Masukkan password saat ini"
+  type="password"
+  onChange={(e) => setCurrentPassword(e.target.value)}
+/>
+
+    <Field
+      label="Password Baru"
+      value={newPassword}
+      placeholder="Minimal 8 karakter"
+      type="password"
+      onChange={(e) => setNewPassword(e.target.value)}
+    />
+
+    <Field
+      label="Konfirmasi Password"
+      value={confirmPassword}
+      placeholder="Ulangi password baru"
+      type="password"
+      onChange={(e) => setConfirmPassword(e.target.value)}
+    />
+  </div>
+
+  <button
+    type="button"
+    onClick={handleChangePassword}
+    disabled={passwordSaving}
+    className="mt-4 rounded-md bg-teal-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
+  >
+    {passwordSaving ? "Memperbarui..." : "Perbarui Password"}
+  </button>
+
+  <p className="mt-2 text-[11px] text-slate-500">
+    Gunakan password minimal 8 karakter untuk menjaga keamanan akun.
+  </p>
+</div>
     </SettingCard>
   );
 
@@ -619,16 +876,29 @@ export default function SettingsPage() {
             </button>
             <button
               onClick={saveChanges}
-              className="flex items-center gap-2 rounded-md bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-teal-800"
+              disabled={saving || businessLoading || settingsLoading}
+              className="flex items-center gap-2 rounded-md bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Check size={16} /> Simpan Perubahan
+              <Check size={16} />
+              {saving
+                ? "Menyimpan..."
+                : businessLoading || settingsLoading
+                  ? "Memuat..."
+                  : "Simpan Perubahan"}
             </button>
           </div>
         </div>
 
         {message && (
-          <div className="mb-4 flex items-center gap-2 rounded-md border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-800">
-            <Check size={16} /> {message}
+          <div
+            className={`mb-4 flex items-center gap-2 rounded-md border px-4 py-3 text-sm ${
+              messageError
+                ? "border-red-200 bg-red-50 text-red-700"
+                : "border-teal-200 bg-teal-50 text-teal-800"
+            }`}
+          >
+            {messageError ? <X size={16} /> : <Check size={16} />}
+            {message}
           </div>
         )}
 
@@ -681,22 +951,22 @@ export default function SettingsPage() {
 
               <div className="mb-4 flex items-center gap-3">
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-orange-100 text-lg font-bold text-orange-800">
-                  BR
+                  {user?.name?.charAt(0)?.toUpperCase() || "U"}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Bu Rina Kusuma</h3>
-                  <p className="text-xs text-slate-500">Pemilik Depot & Founder</p>
+                  <h3 className="text-sm font-bold text-slate-900">{user?.name || "Pengguna"}</h3>
+                  <p className="text-xs text-slate-500">{user?.role || "Anggota"} UMKM Builder</p>
                 </div>
               </div>
 
               <div className="space-y-2 rounded-md bg-[#eef3ff] p-3 text-xs">
                 <div className="flex items-center gap-2">
                   <Mail size={14} className="text-teal-800" />
-                  <span className="break-all">rina.kusuma@depotrasanusantara.id</span>
+                  <span className="break-all">{user?.email || "-"}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Phone size={14} className="text-teal-800" />
-                  <span>+62 811-2233-4455</span>
+                  <span>{business.phone || "Belum diisi"}</span>
                 </div>
               </div>
 
@@ -709,46 +979,63 @@ export default function SettingsPage() {
             </SettingCard>
 
             <SettingCard>
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <h3 className="font-bold text-slate-900">Hak Akses Staf</h3>
-                  <p className="text-xs text-slate-500">{staff.length} Operator Toko Aktif</p>
-                </div>
-                <Users size={17} className="text-teal-800" />
-              </div>
+  <div className="mb-4 flex items-center justify-between">
+    <div>
+      <h3 className="font-bold text-slate-900">
+        Hak Akses Staf
+      </h3>
+      <p className="text-xs text-slate-500">
+        {staff.length} Anggota Bisnis
+      </p>
+    </div>
+    <Users size={17} className="text-teal-800" />
+  </div>
 
-              <div className="space-y-2">
-                {staff.slice(0, 3).map((person) => (
-                  <div key={person.id} className="flex items-center gap-2 rounded-md bg-[#eef3ff] p-2">
-                    <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${person.color}`}>
-                      {person.initials}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11px] font-bold">{person.name}</p>
-                      <p className="truncate text-[10px] text-slate-500">
-                        {person.role} • {person.access}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setActiveTab("staf")}
-                      className="bg-white px-2 py-1 text-[10px] font-semibold text-teal-800 hover:bg-teal-50"
-                    >
-                      Edit
-                    </button>
-                  </div>
-                ))}
-              </div>
+  {staffLoading ? (
+    <p className="py-3 text-xs text-slate-500">
+      Memuat anggota...
+    </p>
+  ) : staffError ? (
+    <p className="py-3 text-xs text-red-600">
+      Gagal memuat anggota.
+    </p>
+  ) : staff.length === 0 ? (
+    <p className="py-3 text-xs text-slate-500">
+      Belum ada anggota bisnis.
+    </p>
+  ) : (
+    <div className="space-y-2">
+      {staff.slice(0, 3).map((person) => (
+        <div
+          key={person.id}
+          className="flex items-center gap-2 rounded-md bg-[#eef3ff] p-2"
+        >
+          <div
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${person.color}`}
+          >
+            {person.initials}
+          </div>
 
-              <button
-                onClick={() => {
-                  setActiveTab("staf");
-                  setShowStaffForm(true);
-                }}
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-md bg-teal-700 py-2.5 text-xs font-semibold text-white hover:bg-teal-800"
-              >
-                <UserPlus size={14} /> Undang Karyawan Baru
-              </button>
-            </SettingCard>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[11px] font-bold">
+              {person.name}
+            </p>
+            <p className="truncate text-[10px] capitalize text-slate-500">
+              {person.role}
+            </p>
+          </div>
+        </div>
+      ))}
+    </div>
+  )}
+
+  <button
+    onClick={() => setActiveTab("staf")}
+    className="mt-3 w-full rounded-md bg-teal-700 py-2.5 text-xs font-semibold text-white hover:bg-teal-800"
+  >
+    Lihat Semua Anggota
+  </button>
+</SettingCard>
 
             <SettingCard>
               <div className="mb-3 flex items-center justify-between">

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Users,
   Tag,
@@ -9,243 +9,265 @@ import {
   MessageCircle,
   Filter,
   History,
-  MapPin,
   X,
   UserPlus,
-  ShoppingBag,
-  ChevronLeft,
-  ChevronRight,
-  Bot,
+  Pencil,
+  Trash2,
 } from "lucide-react";
+import { apiRequest } from "../services/api";
+import { useAuth } from "../context/AuthContext";
 import "./Customers.css";
 
-const initialCustomers = [
-  {
-    id: 1,
-    name: "Pak Budiarto",
-    initials: "PB",
-    phone: "+62 812-9481-2291",
-    category: "Langganan Mingguan",
-    type: "Katering",
-    transactions: 14,
-    total: 1890000,
-    lastTransaction: "Hari ini (12:44)",
-    address: "Jl. Rungkut Asri No. 12, SBY",
-    note: "Suka sambal dipisah, tidak pedas ekstrem untuk anak. Selalu minta sendok ramah lingkungan.",
-    favorite: "Ayam Bakar",
-    favoriteCount: 11,
-    history: [
-      {
-        id: "#TRX-1024-082",
-        status: "Lunas QRIS",
-        item: "3x Paket Ayam Bakar Madu + Jeruk Hangat",
-        total: 135000,
-        date: "Hari ini, 12:44",
-      },
-      {
-        id: "#TRX-1021-044",
-        status: "Lunas Tunai",
-        item: "2x Paket Ayam Bakar + Sambal Terasi Ekstra",
-        total: 95000,
-        date: "21 Okt 2024, 18:20",
-      },
-      {
-        id: "#TRX-1017-092",
-        status: "Lunas QRIS",
-        item: "3x Paket Ayam Penyet + Sup Gurame",
-        total: 145000,
-        date: "17 Okt 2024, 13:10",
-      },
-    ],
-  },
-  {
-    id: 2,
-    name: "Graha Mandiri",
-    initials: "GM",
-    phone: "+62 811-2334-998",
-    category: "Pelanggan Kantor",
-    type: "Katering",
-    transactions: 8,
-    total: 6950000,
-    lastTransaction: "Hari ini (12:38)",
-    address: "Jl. Raya Darmo, Surabaya",
-    note: "Pesanan rutin untuk makan siang kantor.",
-    favorite: "Paket Katering",
-    favoriteCount: 18,
-    history: [],
-  },
-  {
-    id: 3,
-    name: "Ibu Dewi Sandra",
-    initials: "DS",
-    phone: "+62 818-0922-1144",
-    category: "Pelanggan Dine-in",
-    type: "Dine-in",
-    transactions: 5,
-    total: 410000,
-    lastTransaction: "Hari ini (12:30)",
-    address: "Surabaya",
-    note: "Pelanggan reguler.",
-    favorite: "Ayam Penyet",
-    favoriteCount: 4,
-    history: [],
-  },
-  {
-    id: 4,
-    name: "Mas Rian Pradana",
-    initials: "RP",
-    phone: "+62 856-7788-3321",
-    category: "Langganan Makan Siang",
-    type: "Katering",
-    transactions: 19,
-    total: 1425000,
-    lastTransaction: "Hari ini (12:17)",
-    address: "Jl. Jemursari, Surabaya",
-    note: "Biasanya pesan makan siang.",
-    favorite: "Nasi Goreng",
-    favoriteCount: 12,
-    history: [],
-  },
-  {
-    id: 5,
-    name: "Bpk. Hendra Gunawan",
-    initials: "HG",
-    phone: "+62 813-8822-0012",
-    category: "Take-away Malam",
-    type: "Dine-in",
-    transactions: 11,
-    total: 1650000,
-    lastTransaction: "Hari ini (12:02)",
-    address: "Surabaya",
-    note: "Sering melakukan pemesanan take-away.",
-    favorite: "Ayam Bakar",
-    favoriteCount: 9,
-    history: [],
-  },
-  {
-    id: 6,
-    name: "Mbak Dian Permata",
-    initials: "DP",
-    phone: "+62 812-7711-4560",
-    category: "Pelanggan Dine-in",
-    type: "Dine-in",
-    transactions: 3,
-    total: 285000,
-    lastTransaction: "Kemarin",
-    address: "Surabaya",
-    note: "Tidak ada catatan khusus.",
-    favorite: "Es Teh",
-    favoriteCount: 3,
-    history: [],
-  },
-  {
-    id: 7,
-    name: "Dr. Arifin Santoso",
-    initials: "AS",
-    phone: "+62 815-6677-8901",
-    category: "Pesanan Khusus Arisan",
-    type: "Grosir",
-    transactions: 22,
-    total: 2860000,
-    lastTransaction: "22 Okt 2024",
-    address: "Surabaya",
-    note: "Pesanan khusus untuk acara arisan.",
-    favorite: "Paket Nasi",
-    favoriteCount: 15,
-    history: [],
-  },
-];
+const LOYAL_MIN_TRANSACTIONS = 5;
+const FILTERS = ["Semua", "Pelanggan Setia", "Pelanggan Baru"];
+const EMPTY_FORM = { name: "", phone: "", email: "", address: "" };
 
 const formatRupiah = (value) =>
-  "Rp" + Number(value).toLocaleString("id-ID");
+  "Rp" + Number(value || 0).toLocaleString("id-ID");
+
+const formatDateTime = (value) =>
+  value
+    ? new Date(value).toLocaleString("id-ID", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "Belum ada";
+
+const getInitials = (name) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0].toUpperCase())
+    .join("");
+
+// Nomor yang diawali 0 diubah ke format internasional untuk link wa.me
+const toWhatsAppNumber = (phone) => {
+  const digits = phone.replace(/\D/g, "");
+  return digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+};
 
 function Customers() {
-  const [customers, setCustomers] = useState(initialCustomers);
-  const [selectedId, setSelectedId] = useState(1);
+  const { user, business } = useAuth();
+  const canManage = user?.role === "owner" || user?.role === "admin";
+
+  const [customers, setCustomers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [selectedId, setSelectedId] = useState(null);
+  const [detail, setDetail] = useState(null); // { id, data, error }
+
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("Semua");
   const [sort, setSort] = useState("transactions");
+
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
 
-  const [form, setForm] = useState({
-    name: "",
-    phone: "",
-    category: "Pelanggan Dine-in",
-    address: "",
-  });
+  // Daftar pelanggan (pencarian dikirim ke backend dengan jeda singkat)
+  useEffect(() => {
+    let ignore = false;
 
-  const filteredCustomers = useMemo(() => {
-    let result = customers.filter((customer) => {
-      const keyword = search.toLowerCase();
+    const timer = setTimeout(
+      async () => {
+        try {
+          const query = search.trim()
+            ? `?search=${encodeURIComponent(search.trim())}`
+            : "";
+          const data = await apiRequest(`/customers${query}`);
 
-      const matchesSearch =
-        customer.name.toLowerCase().includes(keyword) ||
-        customer.phone.toLowerCase().includes(keyword) ||
-        customer.category.toLowerCase().includes(keyword);
-
-      const matchesFilter =
-        filter === "Semua" ||
-        (filter === "Langganan Katering" && customer.type === "Katering") ||
-        (filter === "Pelanggan Dine-in" && customer.type === "Dine-in") ||
-        (filter === "Grosir Sambal" && customer.type === "Grosir");
-
-      return matchesSearch && matchesFilter;
-    });
-
-    result.sort((a, b) =>
-      sort === "transactions"
-        ? b.transactions - a.transactions
-        : b.total - a.total
+          if (ignore) return;
+          setCustomers(data.customers || []);
+          setError("");
+        } catch (err) {
+          if (!ignore) setError(err.message);
+        } finally {
+          if (!ignore) setLoading(false);
+        }
+      },
+      search ? 300 : 0
     );
 
-    return result;
-  }, [customers, search, filter, sort]);
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
+  }, [search, reloadKey]);
+
+  const filteredCustomers = useMemo(() => {
+    const result = customers.filter((customer) => {
+      if (filter === "Pelanggan Setia") {
+        return customer.transaction_count > LOYAL_MIN_TRANSACTIONS;
+      }
+      if (filter === "Pelanggan Baru") {
+        return customer.transaction_count <= LOYAL_MIN_TRANSACTIONS;
+      }
+      return true;
+    });
+
+    return result.sort((a, b) =>
+      sort === "transactions"
+        ? b.transaction_count - a.transaction_count
+        : b.total_spent - a.total_spent
+    );
+  }, [customers, filter, sort]);
 
   const selectedCustomer =
-    customers.find((customer) => customer.id === selectedId) ||
-    filteredCustomers[0];
+    filteredCustomers.find((customer) => customer.id === selectedId) ||
+    filteredCustomers[0] ||
+    null;
+  const selectedCustomerId = selectedCustomer?.id;
 
-  function addCustomer(e) {
+  // Detail: produk favorit dan riwayat transaksi
+  useEffect(() => {
+    if (!selectedCustomerId) return;
+
+    let ignore = false;
+
+    apiRequest(`/customers/${selectedCustomerId}`)
+      .then((data) => {
+        if (!ignore) {
+          setDetail({ id: selectedCustomerId, data: data.customer });
+        }
+      })
+      .catch((err) => {
+        if (!ignore) {
+          setDetail({ id: selectedCustomerId, error: err.message });
+        }
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [selectedCustomerId, reloadKey]);
+
+  const currentDetail =
+    detail && detail.id === selectedCustomerId ? detail : null;
+
+  const totalTransactions = customers.reduce(
+    (sum, customer) => sum + customer.transaction_count,
+    0
+  );
+  const totalSpent = customers.reduce(
+    (sum, customer) => sum + customer.total_spent,
+    0
+  );
+  const loyalCount = customers.filter(
+    (customer) => customer.transaction_count > LOYAL_MIN_TRANSACTIONS
+  ).length;
+  const loyalPercent = customers.length
+    ? Math.round((loyalCount / customers.length) * 100)
+    : 0;
+  const averageSpent = totalTransactions
+    ? Math.round(totalSpent / totalTransactions)
+    : 0;
+
+  function openAddForm() {
+    setForm(EMPTY_FORM);
+    setEditingId(null);
+    setFormError("");
+    setShowForm(true);
+  }
+
+  function openEditForm(customer) {
+    setForm({
+      name: customer.name || "",
+      phone: customer.phone || "",
+      email: customer.email || "",
+      address: customer.address || "",
+    });
+    setEditingId(customer.id);
+    setFormError("");
+    setShowForm(true);
+  }
+
+  function closeForm() {
+    setShowForm(false);
+    setEditingId(null);
+    setForm(EMPTY_FORM);
+    setFormError("");
+  }
+
+  async function saveCustomer(e) {
     e.preventDefault();
 
-    const newCustomer = {
-      id: Date.now(),
-      name: form.name.trim(),
-      initials: form.name
-        .trim()
-        .split(" ")
-        .slice(0, 2)
-        .map((word) => word[0].toUpperCase())
-        .join(""),
-      phone: form.phone,
-      category: form.category,
-      type:
-        form.category === "Pelanggan Dine-in"
-          ? "Dine-in"
-          : form.category === "Pelanggan Grosir"
-            ? "Grosir"
-            : "Katering",
-      transactions: 0,
-      total: 0,
-      lastTransaction: "-",
-      address: form.address || "-",
-      note: "Belum ada catatan khusus.",
-      favorite: "-",
-      favoriteCount: 0,
-      history: [],
-    };
+    if (!form.name.trim()) {
+      setFormError("Nama pelanggan wajib diisi.");
+      return;
+    }
 
-    setCustomers((current) => [newCustomer, ...current]);
-    setSelectedId(newCustomer.id);
-    setSearch("");
-    setFilter("Semua");
-    setForm({
-      name: "",
-      phone: "",
-      category: "Pelanggan Dine-in",
-      address: "",
-    });
-    setShowForm(false);
+    try {
+      setSaving(true);
+      setFormError("");
+
+      const payload = {
+        name: form.name.trim(),
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+        address: form.address.trim(),
+      };
+
+      if (editingId) {
+        await apiRequest(`/customers/${editingId}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        setNotice("Pelanggan berhasil diperbarui.");
+      } else {
+        const data = await apiRequest("/customers", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        setSelectedId(data.customer.id);
+        setSearch("");
+        setFilter("Semua");
+        setNotice("Pelanggan berhasil ditambahkan.");
+      }
+
+      closeForm();
+      setError("");
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setFormError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteCustomer(customer) {
+    const confirmed = window.confirm(
+      `Hapus pelanggan "${customer.name}"?`
+    );
+
+    if (!confirmed) return;
+
+    try {
+      setDeletingId(customer.id);
+      setError("");
+      setNotice("");
+
+      await apiRequest(`/customers/${customer.id}`, {
+        method: "DELETE",
+      });
+
+      setSelectedId(null);
+      setNotice("Pelanggan berhasil dihapus.");
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   return (
@@ -254,11 +276,13 @@ function Customers() {
         <div>
           <div className="customers-title">
             <h1>Pelanggan</h1>
-            <span className="customer-store-badge">Depot Kas Buku</span>
+            {business?.name && (
+              <span className="customer-store-badge">{business.name}</span>
+            )}
           </div>
           <p>
-            Catatan riwayat kunjungan dan preferensi pelanggan setia
-            Depot Rasa Nusantara tanpa CRM rumit.
+            Catatan kontak dan riwayat belanja pelanggan
+            {business?.name ? ` ${business.name}` : ""} tanpa CRM rumit.
           </p>
         </div>
 
@@ -276,15 +300,26 @@ function Customers() {
             Kirim Pesan Promo WA
           </button>
 
-          <button
-            className="btn-primary"
-            onClick={() => setShowForm(true)}
-          >
-            <Plus size={16} />
-            Tambah Pelanggan
-          </button>
+          {canManage && (
+            <button className="btn-primary" onClick={openAddForm}>
+              <Plus size={16} />
+              Tambah Pelanggan
+            </button>
+          )}
         </div>
       </div>
+
+      {error && (
+        <p role="alert" style={{ color: "red", marginBottom: 16 }}>
+          {error}
+        </p>
+      )}
+
+      {notice && (
+        <p role="status" style={{ color: "green", marginBottom: 16 }}>
+          {notice}
+        </p>
+      )}
 
       <div className="customer-stats">
         <div className="customer-stat-card">
@@ -294,21 +329,23 @@ function Customers() {
               <Users size={18} />
             </span>
           </div>
-          <h2>{284 + Math.max(0, customers.length - 7)}</h2>
-          <small className="customer-positive">↗ +18 bulan ini</small>
-          <p>Tercatat di pembukuan kasir POS</p>
+          <h2>{customers.length}</h2>
+          <small className="customer-positive">
+            {search.trim() ? "Hasil pencarian" : "Terdaftar di bisnis ini"}
+          </small>
+          <p>Tercatat di buku kontak toko</p>
         </div>
 
         <div className="customer-stat-card">
           <div className="customer-stat-heading">
-            PELANGGAN SETIA (&gt;5 TRANSAKSI)
+            PELANGGAN SETIA (&gt;{LOYAL_MIN_TRANSACTIONS} TRANSAKSI)
             <span className="customer-stat-icon orange">
               <Tag size={18} />
             </span>
           </div>
-          <h2>64</h2>
-          <small className="customer-orange">22,5% dari total</small>
-          <p>Sering re-order menu favorit mingguan</p>
+          <h2>{loyalCount}</h2>
+          <small className="customer-orange">{loyalPercent}% dari total</small>
+          <p>Sering kembali berbelanja</p>
         </div>
 
         <div className="customer-stat-card">
@@ -318,8 +355,10 @@ function Customers() {
               <ReceiptText size={18} />
             </span>
           </div>
-          <h2>Rp92.500 <small>/ pesanan</small></h2>
-          <p>Kombinasi dine-in & katering harian</p>
+          <h2>
+            {formatRupiah(averageSpent)} <small>/ transaksi</small>
+          </h2>
+          <p>Dihitung dari transaksi pelanggan terdaftar</p>
         </div>
       </div>
 
@@ -329,18 +368,13 @@ function Customers() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama pelanggan, nomor WhatsApp, atau catatan"
+            placeholder="Cari nama, nomor telepon, atau email"
           />
         </div>
 
         <div className="customer-toolbar-right">
           <div className="customer-filters">
-            {[
-              "Semua",
-              "Langganan Katering",
-              "Pelanggan Dine-in",
-              "Grosir Sambal",
-            ].map((item) => (
+            {FILTERS.map((item) => (
               <button
                 key={item}
                 className={filter === item ? "selected" : ""}
@@ -353,10 +387,7 @@ function Customers() {
 
           <div className="customer-sort">
             <Filter size={15} />
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value)}
-            >
+            <select value={sort} onChange={(e) => setSort(e.target.value)}>
               <option value="transactions">Transaksi Terbanyak</option>
               <option value="total">Belanja Terbesar</option>
             </select>
@@ -368,8 +399,8 @@ function Customers() {
         <section className="customer-list-card">
           <div className="customer-list-heading">
             <h3>Daftar Buku Kontak Toko</h3>
-            <span>{filteredCustomers.length} Aktif</span>
-            <small>Klik nama untuk melihat profil & preferensi</small>
+            <span>{filteredCustomers.length} Pelanggan</span>
+            <small>Klik nama untuk melihat profil & riwayat</small>
           </div>
 
           <div className="customer-table-wrap">
@@ -377,7 +408,7 @@ function Customers() {
               <thead>
                 <tr>
                   <th>Nama</th>
-                  <th>Nomor WhatsApp</th>
+                  <th>Telepon</th>
                   <th>Trx</th>
                   <th>Total Pembelian</th>
                   <th>Terakhir</th>
@@ -390,7 +421,7 @@ function Customers() {
                   <tr
                     key={customer.id}
                     className={
-                      selectedId === customer.id
+                      selectedCustomerId === customer.id
                         ? "customer-row-active"
                         : ""
                     }
@@ -399,22 +430,26 @@ function Customers() {
                     <td>
                       <div className="customer-name-cell">
                         <span className={`customer-avatar avatar-${index % 5}`}>
-                          {customer.initials}
+                          {getInitials(customer.name)}
                         </span>
                         <div>
                           <strong>{customer.name}</strong>
-                          <small>{customer.category}</small>
+                          <small>{customer.email || "Tanpa email"}</small>
                         </div>
                       </div>
                     </td>
-                    <td>{customer.phone}</td>
-                    <td><strong>{customer.transactions}x</strong></td>
-                    <td><strong>{formatRupiah(customer.total)}</strong></td>
-                    <td>{customer.lastTransaction}</td>
+                    <td>{customer.phone || "-"}</td>
+                    <td>
+                      <strong>{customer.transaction_count}x</strong>
+                    </td>
+                    <td>
+                      <strong>{formatRupiah(customer.total_spent)}</strong>
+                    </td>
+                    <td>{formatDateTime(customer.last_transaction_at)}</td>
                     <td>
                       <button
                         className={
-                          selectedId === customer.id
+                          selectedCustomerId === customer.id
                             ? "customer-detail-button active"
                             : "customer-detail-button"
                         }
@@ -423,7 +458,9 @@ function Customers() {
                           setSelectedId(customer.id);
                         }}
                       >
-                        {selectedId === customer.id ? "Dipilih" : "Detail"}
+                        {selectedCustomerId === customer.id
+                          ? "Dipilih"
+                          : "Detail"}
                       </button>
                     </td>
                   </tr>
@@ -432,7 +469,11 @@ function Customers() {
                 {filteredCustomers.length === 0 && (
                   <tr>
                     <td colSpan="6" className="customer-empty">
-                      Pelanggan tidak ditemukan.
+                      {loading
+                        ? "Memuat data pelanggan..."
+                        : customers.length === 0 && !search.trim()
+                          ? "Belum ada pelanggan terdaftar."
+                          : "Pelanggan tidak ditemukan."}
                     </td>
                   </tr>
                 )}
@@ -442,14 +483,9 @@ function Customers() {
 
           <div className="customer-pagination">
             <span>
-              Menampilkan {filteredCustomers.length} dari{" "}
-              {customers.length} pelanggan
+              Menampilkan {filteredCustomers.length} dari {customers.length}{" "}
+              pelanggan
             </span>
-            <div>
-              <button disabled><ChevronLeft size={16} /></button>
-              <strong>Hal 1 / 1</strong>
-              <button disabled><ChevronRight size={16} /></button>
-            </div>
           </div>
         </section>
 
@@ -458,16 +494,20 @@ function Customers() {
             <section className="customer-profile-card">
               <div className="customer-profile-heading">
                 <span className="customer-profile-avatar">
-                  {selectedCustomer.initials}
+                  {getInitials(selectedCustomer.name)}
                 </span>
                 <div className="customer-profile-name">
                   <h2>{selectedCustomer.name}</h2>
                   <small>
-                    Terdaftar di buku kontak toko
+                    Terdaftar sejak{" "}
+                    {new Date(selectedCustomer.created_at).toLocaleDateString(
+                      "id-ID",
+                      { day: "numeric", month: "short", year: "numeric" }
+                    )}
                   </small>
                 </div>
                 <span className="customer-loyalty">
-                  {selectedCustomer.transactions > 5
+                  {selectedCustomer.transaction_count > LOYAL_MIN_TRANSACTIONS
                     ? "Pelanggan Setia"
                     : "Pelanggan Baru"}
                 </span>
@@ -475,68 +515,103 @@ function Customers() {
 
               <div className="customer-contact-grid">
                 <div>
-                  <small>NOMOR WHATSAPP</small>
-                  <strong>{selectedCustomer.phone}</strong>
+                  <small>NOMOR TELEPON</small>
+                  <strong>{selectedCustomer.phone || "-"}</strong>
                 </div>
                 <div>
-                  <small>ALAMAT ANTAR / LOKASI</small>
-                  <span>{selectedCustomer.address}</span>
+                  <small>EMAIL</small>
+                  <span>{selectedCustomer.email || "-"}</span>
                 </div>
-              </div>
-
-              <div className="customer-note">
-                <strong>♨ Catatan Khusus Pesanan & Dapur:</strong>
-                <p>"{selectedCustomer.note}"</p>
+                <div>
+                  <small>ALAMAT</small>
+                  <span>{selectedCustomer.address || "-"}</span>
+                </div>
               </div>
 
               <div className="customer-mini-stats">
                 <div>
                   <small>Frekuensi</small>
-                  <strong>{selectedCustomer.transactions}x</strong>
+                  <strong>{selectedCustomer.transaction_count}x</strong>
                   <span>Transaksi</span>
                 </div>
                 <div>
                   <small>Akumulasi Belanja</small>
-                  <strong>{formatRupiah(selectedCustomer.total)}</strong>
+                  <strong>{formatRupiah(selectedCustomer.total_spent)}</strong>
                   <span>Total belanja</span>
                 </div>
                 <div>
-                  <small>Menu Favorit</small>
-                  <strong>{selectedCustomer.favorite}</strong>
-                  <span>{selectedCustomer.favoriteCount}x dipesan</span>
+                  <small>Produk Favorit</small>
+                  <strong>
+                    {currentDetail?.data
+                      ? currentDetail.data.favorite_product || "-"
+                      : "..."}
+                  </strong>
+                  <span>Paling sering dibeli</span>
                 </div>
               </div>
 
-              <a
-                className="customer-whatsapp-link"
-                href={`https://wa.me/${selectedCustomer.phone.replace(/\D/g, "")}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <MessageCircle size={15} />
-                Hubungi via WhatsApp
-              </a>
+              {selectedCustomer.phone && (
+                <a
+                  className="customer-whatsapp-link"
+                  href={`https://wa.me/${toWhatsAppNumber(selectedCustomer.phone)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <MessageCircle size={15} />
+                  Hubungi via WhatsApp
+                </a>
+              )}
+
+              {canManage && (
+                <div className="customer-profile-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => openEditForm(selectedCustomer)}
+                  >
+                    <Pencil size={14} />
+                    Ubah
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary customer-delete-button"
+                    onClick={() => deleteCustomer(selectedCustomer)}
+                    disabled={deletingId === selectedCustomer.id}
+                  >
+                    <Trash2 size={14} />
+                    {deletingId === selectedCustomer.id
+                      ? "Menghapus..."
+                      : "Hapus"}
+                  </button>
+                </div>
+              )}
             </section>
 
             <section className="customer-history-card">
               <div className="customer-history-heading">
                 <History size={17} />
-                <h3>Riwayat 3 Transaksi Terakhir</h3>
-                <small>Sinkron dengan POS Kasir</small>
+                <h3>Riwayat Transaksi Terakhir</h3>
+                <small>Maksimal 10 transaksi</small>
               </div>
 
-              {selectedCustomer.history.length > 0 ? (
-                selectedCustomer.history.map((transaction) => (
+              {currentDetail?.error ? (
+                <div className="customer-no-history">
+                  {currentDetail.error}
+                </div>
+              ) : !currentDetail ? (
+                <div className="customer-no-history">Memuat riwayat...</div>
+              ) : currentDetail.data.recent_transactions.length > 0 ? (
+                currentDetail.data.recent_transactions.map((transaction) => (
                   <div className="customer-history-item" key={transaction.id}>
                     <div className="customer-history-top">
-                      <strong>{transaction.id}</strong>
-                      <span>{transaction.status}</span>
+                      <strong>{transaction.invoice_number}</strong>
+                      <span>{transaction.payment_method}</span>
                     </div>
                     <div className="customer-history-content">
-                      <p>{transaction.item}</p>
-                      <strong>{formatRupiah(transaction.total)}</strong>
+                      <p>Total transaksi</p>
+                      <strong>{formatRupiah(transaction.total_amount)}</strong>
                     </div>
-                    <small>{transaction.date}</small>
+                    <small>{formatDateTime(transaction.created_at)}</small>
                   </div>
                 ))
               ) : (
@@ -544,18 +619,6 @@ function Customers() {
                   Belum ada riwayat transaksi untuk pelanggan ini.
                 </div>
               )}
-            </section>
-
-            <section className="customer-automation">
-              <Bot size={23} />
-              <div>
-                <strong>Alur Kerja Otomatis Aktif <span>●</span></strong>
-                <p>
-                  Pelanggan menerima notifikasi otomatis saat pesanan
-                  siap saji via WhatsApp Bot Depot dan pengingat diskon
-                  ulang tahun bulanan.
-                </p>
-              </div>
             </section>
           </aside>
         ) : (
@@ -566,70 +629,72 @@ function Customers() {
       </div>
 
       {showForm && (
-        <div
-          className="customer-modal-overlay"
-          onClick={() => setShowForm(false)}
-        >
+        <div className="customer-modal-overlay" onClick={closeForm}>
           <form
             className="customer-modal"
-            onSubmit={addCustomer}
+            onSubmit={saveCustomer}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="customer-modal-heading">
               <div>
-                <h2>Tambah Pelanggan</h2>
-                <p>Masukkan informasi pelanggan baru.</p>
+                <h2>{editingId ? "Ubah Pelanggan" : "Tambah Pelanggan"}</h2>
+                <p>
+                  {editingId
+                    ? "Perbarui informasi pelanggan."
+                    : "Masukkan informasi pelanggan baru."}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowForm(false)}
+                onClick={closeForm}
                 aria-label="Tutup form"
               >
                 <X size={19} />
               </button>
             </div>
 
+            {formError && (
+              <p role="alert" style={{ color: "red", margin: "0 0 12px" }}>
+                {formError}
+              </p>
+            )}
+
             <label>
               Nama pelanggan
               <input
                 required
+                maxLength={150}
                 value={form.name}
-                onChange={(e) =>
-                  setForm({ ...form, name: e.target.value })
-                }
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
                 placeholder="Nama lengkap pelanggan"
               />
             </label>
 
             <label>
-              Nomor WhatsApp
+              Nomor telepon / WhatsApp
               <input
-                required
+                maxLength={30}
                 value={form.phone}
-                onChange={(e) =>
-                  setForm({ ...form, phone: e.target.value })
-                }
-                placeholder="+62 812 xxxx xxxx"
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                placeholder="0812 xxxx xxxx"
               />
             </label>
 
             <label>
-              Kategori pelanggan
-              <select
-                value={form.category}
-                onChange={(e) =>
-                  setForm({ ...form, category: e.target.value })
-                }
-              >
-                <option>Pelanggan Dine-in</option>
-                <option>Langganan Katering</option>
-                <option>Pelanggan Grosir</option>
-              </select>
+              Email
+              <input
+                type="email"
+                maxLength={150}
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                placeholder="nama@email.com"
+              />
             </label>
 
             <label>
-              Alamat / lokasi
+              Alamat
               <input
+                maxLength={500}
                 value={form.address}
                 onChange={(e) =>
                   setForm({ ...form, address: e.target.value })
@@ -642,13 +707,13 @@ function Customers() {
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => setShowForm(false)}
+                onClick={closeForm}
               >
                 Batal
               </button>
-              <button type="submit" className="btn-primary">
+              <button type="submit" className="btn-primary" disabled={saving}>
                 <UserPlus size={15} />
-                Simpan Pelanggan
+                {saving ? "Menyimpan..." : "Simpan Pelanggan"}
               </button>
             </div>
           </form>

@@ -177,7 +177,65 @@ const login = async (req, res) => {
   }
 };
 
+// CHANGE PASSWORD
+const changePassword = async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({
+      message: "Password lama dan password baru wajib diisi",
+    });
+  }
+
+  if (newPassword.length < 8) {
+    return res.status(400).json({
+      message: "Password baru minimal 8 karakter",
+    });
+  }
+
+  try {
+    const result = await pool.query(
+      "SELECT password_hash FROM public.users WHERE id = $1",
+      [req.user.userId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({
+        message: "Pengguna tidak ditemukan",
+      });
+    }
+
+    const valid = await bcrypt.compare(
+      currentPassword,
+      result.rows[0].password_hash
+    );
+
+    if (!valid) {
+      return res.status(400).json({
+        message: "Password lama tidak sesuai",
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+
+    await pool.query(
+      "UPDATE public.users SET password_hash = $1 WHERE id = $2",
+      [passwordHash, req.user.userId]
+    );
+
+    return res.json({
+      message: "Password berhasil diperbarui",
+    });
+  } catch (error) {
+    console.error("Change password error:", error);
+    return res.status(500).json({
+      message: "Gagal memperbarui password",
+    });
+  }
+};
+
 module.exports = {
   register,
   login,
+  changePassword,
 };
