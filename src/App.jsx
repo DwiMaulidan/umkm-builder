@@ -1,3 +1,4 @@
+
 import Dashboard from "./pages/Dashboard";
 import ProductStock from "./pages/ProductStock";
 import Transactions from "./pages/Transactions";
@@ -8,14 +9,23 @@ import Customers from "./pages/Customers";
 import Reports from "./pages/Reports";
 import WorkflowBuilder from "./pages/WorkflowBuilder";
 import Integrations from "./pages/Integrations";
+import Profile from "./pages/Profile";
 
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+} from "react-router-dom";
+
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+
 import {
   AuthProvider,
   useAuth,
 } from "./context/AuthContext";
+
 import { useState } from "react";
 
 import {
@@ -32,16 +42,13 @@ import {
   Bell,
   ChevronDown,
   Menu,
-  X
+  UserRound,
+  X,
 } from "lucide-react";
 
 import "./App.css";
 
-// ===============================
-
 // MENU SIDEBAR
-// ===============================
-
 const menuItems = [
   { name: "Dashboard", icon: LayoutDashboard },
   { name: "Transaksi", icon: ReceiptText },
@@ -51,13 +58,11 @@ const menuItems = [
   { name: "Workflow Builder", icon: Workflow, tag: "Utama" },
   { name: "Template", icon: Blocks },
   { name: "Integrasi", icon: Plug, tag: "QRIS & WA" },
+  { name: "Profil", icon: UserRound },
   { name: "Pengaturan", icon: SettingsIcon },
 ];
 
-// ===============================
 // PLACEHOLDER PAGE
-// ===============================
-
 function PlaceholderPage({ title }) {
   return (
     <div className="placeholder panel">
@@ -66,15 +71,12 @@ function PlaceholderPage({ title }) {
       </div>
       <h2>{title}</h2>
       <p>Halaman {title} akan kita bangun pada tahap berikutnya.</p>
-      <span>UMKM-Builder • Depot Rasa Nusantara</span>
+      <span>UMKM-Builder</span>
     </div>
   );
 }
 
-// ===============================
-// MAIN APP / DASHBOARD
-// ===============================
-
+// MAIN APP
 function MainApp() {
   const { user, business } = useAuth();
 
@@ -175,7 +177,11 @@ function MainApp() {
             <i />
           </button>
 
-          <div className="profile">
+          <button
+            className="profile"
+            onClick={() => setActivePage("Profil")}
+            style={{ cursor: "pointer" }}
+          >
             <div className="avatar">
               {(user?.name || "U").trim().charAt(0).toUpperCase()}
             </div>
@@ -186,7 +192,7 @@ function MainApp() {
             </div>
 
             <ChevronDown size={15} />
-          </div>
+          </button>
         </header>
 
         <div className="page-content">
@@ -196,6 +202,8 @@ function MainApp() {
             <ProductStock />
           ) : activePage === "Transaksi" ? (
             <Transactions />
+          ) : activePage === "Profil" ? (
+            <Profile />
           ) : activePage === "Pengaturan" ? (
             <SettingsPage />
           ) : activePage === "Template" ? (
@@ -217,6 +225,7 @@ function MainApp() {
   );
 }
 
+// PROTECTED ROUTE
 function ProtectedRoute({ children }) {
   const { isAuthenticated, authInitializing } = useAuth();
 
@@ -235,45 +244,31 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
-// ===============================
-// APP ROUTER / LOGIN REGISTER
-// ===============================
-
+// APP ROUTER
 function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-        <Route
-          path="/"
-          element={<LandingPage />}
-        />
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
 
-        <Route
-          path="/login"
-          element={<Login />}
-        />
+          <Route
+            path="/app/*"
+            element={
+              <ProtectedRoute>
+                <MainApp />
+              </ProtectedRoute>
+            }
+          />
 
-        <Route
-          path="/register"
-          element={<Register />}
-        />
-
-        <Route
-          path="/app/*"
-          element={
-            <ProtectedRoute>
-              <MainApp />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="*"
-          element={<Navigate to="/" replace />}
-        />
-      </Routes>
-    </BrowserRouter>
+          <Route
+            path="*"
+            element={<Navigate to="/" replace />}
+          />
+        </Routes>
+      </BrowserRouter>
     </AuthProvider>
   );
 }

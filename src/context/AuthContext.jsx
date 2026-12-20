@@ -1,3 +1,4 @@
+
 import {
   createContext,
   useContext,
@@ -30,7 +31,6 @@ export const AuthProvider = ({ children }) => {
 
   const loadProfile = async () => {
     const data = await apiRequest("/auth/me");
-
     const profile = data.user;
 
     const userData = {
@@ -47,10 +47,10 @@ export const AuthProvider = ({ children }) => {
     };
 
     setUser(userData);
-setBusiness(businessData);
+    setBusiness(businessData);
 
-localStorage.setItem("umkm_user", JSON.stringify(userData));
-localStorage.setItem("umkm_business", JSON.stringify(businessData));
+    localStorage.setItem("umkm_user", JSON.stringify(userData));
+    localStorage.setItem("umkm_business", JSON.stringify(businessData));
 
     return {
       user: userData,
@@ -58,7 +58,12 @@ localStorage.setItem("umkm_business", JSON.stringify(businessData));
     };
   };
 
-  // Memulihkan session Supabase ketika aplikasi dibuka
+  // REFRESH PROFILE
+  const refreshProfile = async () => {
+    return await loadProfile();
+  };
+
+  // MEMULIHKAN SESSION
   useEffect(() => {
     let mounted = true;
 
@@ -91,7 +96,6 @@ localStorage.setItem("umkm_business", JSON.stringify(businessData));
         }
 
         setToken(session.access_token);
-
         await loadProfile();
       } catch (error) {
         console.error(
@@ -168,7 +172,6 @@ localStorage.setItem("umkm_business", JSON.stringify(businessData));
 
       if (error) throw error;
 
-      // Email confirmation aktif
       if (!data.session) {
         return {
           needsEmailConfirmation: true,
@@ -212,7 +215,7 @@ localStorage.setItem("umkm_business", JSON.stringify(businessData));
         login,
         register,
         logout,
-        refreshProfile: loadProfile,
+        refreshProfile,
       }}
     >
       {children}
