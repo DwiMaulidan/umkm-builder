@@ -47,7 +47,10 @@ export const AuthProvider = ({ children }) => {
     };
 
     setUser(userData);
-    setBusiness(businessData);
+setBusiness(businessData);
+
+localStorage.setItem("umkm_user", JSON.stringify(userData));
+localStorage.setItem("umkm_business", JSON.stringify(businessData));
 
     return {
       user: userData,
