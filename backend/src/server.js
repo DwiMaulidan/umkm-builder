@@ -1,5 +1,11 @@
 require("dotenv").config();
 
+console.log("SUPABASE CONFIG CHECK:", {
+  urlExists: Boolean(process.env.SUPABASE_URL),
+  keyExists: Boolean(process.env.SUPABASE_ANON_KEY),
+  jwtExists: Boolean(process.env.JWT_SECRET),
+});
+
 if (!process.env.JWT_SECRET) {
   console.error("JWT_SECRET belum dikonfigurasi!");
   process.exit(1);
