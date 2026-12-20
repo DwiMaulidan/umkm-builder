@@ -1,4 +1,3 @@
-
 require("dotenv").config();
 
 if (!process.env.JWT_SECRET) {
@@ -6,10 +5,15 @@ if (!process.env.JWT_SECRET) {
   process.exit(1);
 }
 
+console.log("SUPABASE CONFIG CHECK:", {
+  urlExists: Boolean(process.env.SUPABASE_URL),
+  keyExists: Boolean(process.env.SUPABASE_ANON_KEY),
+  jwtExists: Boolean(process.env.JWT_SECRET),
+});
+
 const express = require("express");
 const cors = require("cors");
 const pool = require("./config/database");
-
 const authRoutes = require("./routes/authRoutes");
 const authenticateToken = require("./middleware/authMiddleware");
 const productRoutes = require("./routes/productRoutes");
@@ -18,7 +22,6 @@ const categoryRoutes = require("./routes/categoryRoutes");
 const integrationRoutes = require("./routes/integrationRoutes");
 const transactionRoutes = require("./routes/transactionRoutes");
 const businessRoutes = require("./routes/businessRoutes");
-const profileRoutes = require("./routes/profileRoutes");
 
 const app = express();
 
@@ -32,7 +35,6 @@ app.use("/api/categories", categoryRoutes);
 app.use("/api/integrations", integrationRoutes);
 app.use("/api/transactions", transactionRoutes);
 app.use("/api/business", businessRoutes);
-app.use("/api/profile", profileRoutes);
 
 app.get("/", (req, res) => {
   res.json({
@@ -50,7 +52,6 @@ app.get("/api/health/db", async (req, res) => {
     });
   } catch (error) {
     console.error(error);
-
     res.status(500).json({
       message: "Database connection failed",
     });
