@@ -76,6 +76,8 @@ function PlaceholderPage({ title }) {
 // ===============================
 
 function MainApp() {
+  const { user, business } = useAuth();
+
   const [activePage, setActivePage] = useState("Dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -96,9 +98,9 @@ function MainApp() {
         </div>
 
         <div className="store-card">
-          <strong>Depot Rasa Nusantara</strong>
+          <strong>{business?.name || "Bisnis Saya"}</strong>
           <span>
-            Kuliner • Surabaya <b>● Toko Buka</b>
+            {user?.role || "Anggota"} {"\u2022"} UMKM Builder
           </span>
         </div>
 
@@ -158,7 +160,14 @@ function MainApp() {
           </div>
 
           <div className="date-box">
-            ▦ <span>Hari ini, 08 Nov 2026</span>
+            <span>
+              {new Date().toLocaleDateString("id-ID", {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+                year: "numeric",
+              })}
+            </span>
           </div>
 
           <button className="notification">
@@ -167,11 +176,15 @@ function MainApp() {
           </button>
 
           <div className="profile">
-            <div className="avatar">R</div>
-            <div>
-              <strong>Bu Rina</strong>
-              <small>Pemilik Usaha</small>
+            <div className="avatar">
+              {(user?.name || "U").trim().charAt(0).toUpperCase()}
             </div>
+
+            <div>
+              <strong>{user?.name || "Pengguna"}</strong>
+              <small>{user?.role || "Anggota"}</small>
+            </div>
+
             <ChevronDown size={15} />
           </div>
         </header>

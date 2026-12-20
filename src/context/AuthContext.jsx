@@ -212,6 +212,7 @@ localStorage.setItem("umkm_business", JSON.stringify(businessData));
         login,
         register,
         logout,
+        refreshProfile: loadProfile,
       }}
     >
       {children}

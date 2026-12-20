@@ -1,12 +1,10 @@
-
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
-  Workflow,
-  Plus,
   Wallet,
   TrendingUp,
-  Clock,
   AlertTriangle,
+  Package,
+  ReceiptText,
 } from "lucide-react";
 import { apiRequest } from "../services/api";
 import { useAuth } from "../context/AuthContext";
@@ -32,9 +30,9 @@ function Dashboard() {
         setProducts(
           (productData.products || []).map((product) => ({
             ...product,
-            price: Number(product.price),
-            stock: Number(product.stock),
-            min_stock: Number(product.min_stock),
+            price: Number(product.price || 0),
+            stock: Number(product.stock || 0),
+            min_stock: Number(product.min_stock || 0),
           }))
         );
 
@@ -49,7 +47,6 @@ function Dashboard() {
     loadDashboard();
   }, []);
 
-  // Format mata uang
   function formatRupiah(value) {
     return (
       "Rp" +
@@ -57,9 +54,22 @@ function Dashboard() {
     );
   }
 
-  // Membandingkan tanggal berdasarkan waktu lokal
-  function isToday(dateValue) {
-    const date = new Date(dateValue);
+  function formatDate(value) {
+    if (!value) return "-";
+
+    return new Date(value).toLocaleString("id-ID", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function isToday(value) {
+    if (!value) return false;
+
+    const date = new Date(value);
     const today = new Date();
 
     return (
@@ -70,24 +80,30 @@ function Dashboard() {
     );
   }
 
-  // Transaksi hari ini
-  const todayTransactions = transactions.filter((transaction) =>
-    isToday(transaction.created_at)
+  const todayTransactions = transactions.filter((item) =>
+    isToday(item.created_at)
   );
 
-  // Total penjualan hari ini
   const todaySales = todayTransactions.reduce(
-    (total, transaction) =>
-      total + Number(transaction.total_amount || 0),
+    (sum, item) => sum + Number(item.total_amount || 0),
     0
   );
 
-  // Produk dengan stok menipis
-  const lowStockProducts = products.filter(
-    (product) => product.stock <= product.min_stock
+  const totalSales = transactions.reduce(
+    (sum, item) => sum + Number(item.total_amount || 0),
+    0
   );
 
-  // Transaksi terbaru
+  const lowStockProducts = products.filter(
+    (product) =>
+      product.stock > 0 &&
+      product.stock <= product.min_stock
+  );
+
+  const emptyStockProducts = products.filter(
+    (product) => product.stock === 0
+  );
+
   const latestTransactions = [...transactions]
     .sort(
       (a, b) =>
@@ -95,26 +111,23 @@ function Dashboard() {
     )
     .slice(0, 5);
 
-  // Grafik omzet berdasarkan jam transaksi
   const chartHours = [8, 10, 12, 14, 16, 18, 20];
 
   const chartData = chartHours.map((hour) => {
     const total = todayTransactions
-      .filter((transaction) => {
-        const date = new Date(transaction.created_at);
-        return date.getHours() >= hour &&
-          date.getHours() < hour + 2;
+      .filter((item) => {
+        const date = new Date(item.created_at);
+        return (
+          date.getHours() >= hour &&
+          date.getHours() < hour + 2
+        );
       })
       .reduce(
-        (sum, transaction) =>
-          sum + Number(transaction.total_amount || 0),
+        (sum, item) => sum + Number(item.total_amount || 0),
         0
       );
 
-    return {
-      hour,
-      total,
-    };
+    return { hour, total };
   });
 
   const maxChartValue = Math.max(
@@ -127,25 +140,14 @@ function Dashboard() {
       <div className="welcome-row">
         <div>
           <h1>
-            Selamat datang kembali, {user?.name || "Pengguna"}
+            Selamat datang kembali, {user?.name || "Pengguna"}!
           </h1>
           <p>
-            Selamat beroperasi di {business?.name || "Bisnis Anda"}.
+            Ringkasan operasional {business?.name || "bisnis Anda"}.
           </p>
         </div>
-        <span className="open-badge">TOKO BUKA</span>
-      </div>
 
-      <div className="quick-actions">
-        <button className="btn-secondary">
-          <Workflow size={16} /> Buat Workflow
-        </button>
-        <button className="btn-secondary">
-          <Plus size={16} /> Tambah Produk
-        </button>
-        <button className="btn-primary">
-          <Plus size={17} /> Transaksi Baru
-        </button>
+        <span className="open-badge">DASHBOARD</span>
       </div>
 
       {error && (
@@ -171,7 +173,7 @@ function Dashboard() {
 
         <div className="stat-card">
           <div className="stat-heading">
-            TRANSAKSI HARI INI <Clock />
+            TRANSAKSI HARI INI <ReceiptText />
           </div>
           <h2>
             {loading ? "..." : todayTransactions.length}
@@ -187,21 +189,24 @@ function Dashboard() {
             PERINGATAN INVENTORI <AlertTriangle />
           </div>
           <h2 className="danger-number">
-            {loading ? "..." : lowStockProducts.length}
-            <small> Produk Menipis</small>
+            {loading ? "..." : lowStockProducts.length + emptyStockProducts.length}
+            <small> Perlu Diperiksa</small>
           </h2>
           <span className="stat-note">
-            Produk mencapai batas minimum stok
+            {emptyStockProducts.length} produk kehabisan stok
           </span>
         </div>
 
         <div className="stat-card">
           <div className="stat-heading">
-            OTOMATISASI SISTEM <Workflow />
+            PRODUK TERDAFTAR <Package />
           </div>
-          <h2>—</h2>
+          <h2>
+            {loading ? "..." : products.length}
+            <small> Produk</small>
+          </h2>
           <span className="stat-note">
-            Data aktivitas otomatisasi belum tersedia
+            Produk dalam inventaris
           </span>
         </div>
       </section>
@@ -213,7 +218,8 @@ function Dashboard() {
               <h3>Ritme Penjualan Hari Ini</h3>
               <p>Distribusi omzet per 2 jam</p>
             </div>
-            <span className="legend">● Volume Omzet</span>
+
+            <span className="legend">Omzet aktual</span>
           </div>
 
           <div className="chart">
@@ -245,6 +251,10 @@ function Dashboard() {
             ))}
           </div>
 
+          <p className="stat-note">
+            Total penjualan sepanjang waktu: {formatRupiah(totalSales)}
+          </p>
+
           {!loading && todayTransactions.length === 0 && (
             <p className="stat-note">
               Belum ada transaksi hari ini.
@@ -257,36 +267,36 @@ function Dashboard() {
             <h3>
               <AlertTriangle size={18} /> Perhatian Stok Menipis
             </h3>
-            <span className="danger-badge">Segera Restok</span>
+            <span className="danger-badge">
+              {lowStockProducts.length + emptyStockProducts.length} Produk
+            </span>
           </div>
 
           {loading ? (
             <p>Memuat data stok...</p>
-          ) : lowStockProducts.length === 0 ? (
+          ) : lowStockProducts.length === 0 &&
+            emptyStockProducts.length === 0 ? (
             <p className="stat-note">
-              Semua stok produk masih mencukupi.
+              Semua stok produk dalam kondisi aman.
             </p>
           ) : (
-            lowStockProducts.slice(0, 3).map((product) => (
-              <div className="stock-item" key={product.id}>
-                <div>
-                  <strong>{product.name}</strong>
-                  <p className="danger-text">
-                    Tersisa {product.stock} {product.unit}
-                    {" "}(Batas aman: {product.min_stock})
-                  </p>
+            [...emptyStockProducts, ...lowStockProducts]
+              .slice(0, 5)
+              .map((product) => (
+                <div className="stock-item" key={product.id}>
+                  <div>
+                    <strong>{product.name}</strong>
+                    <p className="danger-text">
+                      {product.stock === 0
+                        ? "Stok habis"
+                        : `Tersisa ${product.stock} ${product.unit || ""} (Batas: ${product.min_stock})`}
+                    </p>
+                  </div>
+                  <span className="danger-badge">
+                    {product.stock === 0 ? "Habis" : "Menipis"}
+                  </span>
                 </div>
-                <span className="danger-text">
-                  {product.stock === 0 ? "Habis" : "Menipis"}
-                </span>
-              </div>
-            ))
-          )}
-
-          {!loading && lowStockProducts.length > 3 && (
-            <p className="stat-note">
-              Dan {lowStockProducts.length - 3} produk lainnya.
-            </p>
+              ))
           )}
         </div>
 
@@ -297,7 +307,7 @@ function Dashboard() {
               <p>Data transaksi dari database</p>
             </div>
             <span className="live-badge">
-              ● Data Aktual
+              {transactions.length} Transaksi
             </span>
           </div>
 
@@ -307,48 +317,43 @@ function Dashboard() {
                 <tr>
                   <th>No. Transaksi</th>
                   <th>Pelanggan</th>
-                  <th>Nilai Transaksi</th>
-                  <th>Metode Bayar</th>
+                  <th>Produk</th>
+                  <th>Total</th>
+                  <th>Waktu</th>
                 </tr>
               </thead>
 
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan="4">Memuat transaksi...</td>
+                    <td colSpan="5">Memuat transaksi...</td>
                   </tr>
                 ) : latestTransactions.length === 0 ? (
                   <tr>
-                    <td colSpan="4">
-                      Belum ada transaksi.
-                    </td>
+                    <td colSpan="5">Belum ada transaksi.</td>
                   </tr>
                 ) : (
-                  latestTransactions.map((transaction) => (
-                    <tr key={transaction.id}>
+                  latestTransactions.map((item) => (
+                    <tr key={item.id}>
                       <td className="order-id">
-                        {transaction.invoice_number}
+                        {item.invoice_number}
                       </td>
                       <td>
-                        <strong>
-                          {transaction.customer || "-"}
-                        </strong>
+                        <strong>{item.customer || "-"}</strong>
+                      </td>
+                      <td>
+                        {item.product || "-"}
                         <br />
                         <span>
-                          {transaction.quantity || 0} item:{" "}
-                          {transaction.product || "-"}
+                          {Number(item.quantity || 0)} item
                         </span>
                       </td>
                       <td>
                         <strong>
-                          {formatRupiah(transaction.total_amount)}
+                          {formatRupiah(item.total_amount)}
                         </strong>
                       </td>
-                      <td>
-                        <span className="status-badge">
-                          {transaction.payment_method || "-"}
-                        </span>
-                      </td>
+                      <td>{formatDate(item.created_at)}</td>
                     </tr>
                   ))
                 )}
@@ -358,13 +363,30 @@ function Dashboard() {
         </div>
 
         <div className="panel activity-panel">
-          <h3>Aktivitas Alur Otomatisasi</h3>
+          <h3>Ringkasan Operasional</h3>
+
+          <div className="activity-item">
+            <span className="activity-dot green"></span>
+            <div>
+              <strong>Total Penjualan</strong>
+              <p>{formatRupiah(totalSales)}</p>
+            </div>
+          </div>
+
           <div className="activity-item">
             <span className="activity-dot blue"></span>
             <div>
-              <strong>Informasi Sistem</strong>
+              <strong>Jumlah Produk</strong>
+              <p>{products.length} produk terdaftar</p>
+            </div>
+          </div>
+
+          <div className="activity-item">
+            <span className="activity-dot orange"></span>
+            <div>
+              <strong>Stok Perlu Diperiksa</strong>
               <p>
-                Data aktivitas workflow belum terhubung dengan backend.
+                {lowStockProducts.length + emptyStockProducts.length} produk
               </p>
             </div>
           </div>

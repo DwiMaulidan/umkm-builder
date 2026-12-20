@@ -15,6 +15,7 @@ const customerRoutes = require("./routes/customerRoutes");
 const categoryRoutes = require("./routes/categoryRoutes");
 const integrationRoutes = require("./routes/integrationRoutes");
 const transactionRoutes = require("./routes/transactionRoutes");
+const businessRoutes = require("./routes/businessRoutes");
 
 const app = express();
 
@@ -27,6 +28,7 @@ app.use("/api/customers", customerRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/integrations", integrationRoutes);
 app.use("/api/transactions", transactionRoutes);
+app.use("/api/business", businessRoutes);
 
 app.get("/", (req, res) => {
   res.json({
