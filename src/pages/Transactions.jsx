@@ -264,6 +264,39 @@ function Transactions() {
             {orders.length} Transaksi
           </span>
         </div>
+
+        {loading ? (
+          <p className="empty-state">Memuat riwayat transaksi...</p>
+        ) : orders.length === 0 ? (
+          <p className="empty-state">Belum ada transaksi tercatat.</p>
+        ) : (
+          <div className="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Pelanggan</th>
+                  <th>Produk</th>
+                  <th>Qty</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {orders.map((order, idx) => (
+                  <tr key={`${order.id}-${idx}`}>
+                    <td>{order.id}</td>
+                    <td>{order.customer}</td>
+                    <td>{order.product}</td>
+                    <td>{order.quantity}</td>
+                    <td>{formatRupiah(order.total)}</td>
+                    <td>{order.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
